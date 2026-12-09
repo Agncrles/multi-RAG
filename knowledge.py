@@ -79,7 +79,7 @@ def current_index_settings():
 
 
 def sync_index():
-    """切块、重叠、分隔符、嵌入模型或距离变了，就清掉旧向量再入库。"""
+    """切块、重叠、分隔符、嵌入模型或距离变了，就清掉旧向量再入库。在前端解析文件时调用"""
     conn = connect_db()
     try:
         stored = {
@@ -146,17 +146,17 @@ class KnowledgeBaseService(object):
         filename = os.path.basename(file_path)
         return self.upload_blocks(blocks, filename)
 
-    def chunks_from_blocks(self, blocks):
+    def chunks_from_blocks(self, blocks):#blocks是被切开的txt、图片、表格、公式块
         """正文才按 chunk_size 切开。表格、公式、带图注的图片各自保留一整块。"""
         pieces = []
         for block in blocks:
-            text = embed_text(block).strip()
-            if not text:
+            text = embed_text(block).strip()#text是可被嵌入向量库的字符串。
+            if not text:#如果text为空说明没有可被嵌入向量库的字符串，则跳过
                 continue
-            page_idx = int(block.get("page_idx") or 0)
-            block_type = block.get("type") or "text"
-            img_path = block.get("img_path") or ""
-            if block_type == "text":
+            page_idx = int(block.get("page_idx") or 0)#获取块所在的页码
+            block_type = block.get("type") or "text"#获取块的类型
+            img_path = block.get("img_path") or ""#获取块的图片路径
+            if block_type == "text":#文本块按照config.chunk_size和config.chunk_overlap切开
                 for chunk in self.spliter.split_text(text):
                     chunk = chunk.strip()
                     if chunk:
@@ -164,7 +164,7 @@ class KnowledgeBaseService(object):
                             "text": chunk,
                             "type": "text",
                             "page_idx": page_idx,
-                            "img_path": img_path,
+                            "img_path": img_path,#图片路径永远为空，为了和表格、公式块统一
                         })
             else:
                 pieces.append({
@@ -178,9 +178,9 @@ class KnowledgeBaseService(object):
     def upload_blocks(self, blocks, filename):
         payload = json.dumps(blocks, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         md5_hex = get_string_md5(payload)   #指纹按 content_list 算，不按展平后的纯文本
-        conn = connect_db()
+        conn = connect_db()#打开Sqlite数据库的连接
         try:
-            row = conn.execute(
+            row = conn.execute(#查询documents表中source为filename的记录
                 "SELECT content_md5 FROM documents WHERE source = ?",
                 (filename,),
             ).fetchone()

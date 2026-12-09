@@ -115,12 +115,12 @@ def load_content_list(file_path):
         return json.load(f)
 
 
-def embed_text(block):
+def embed_text(block):#把块处理成可以嵌入的文本
     """给当前文本向量库用的可读文本。图片和视频没有图注时返回空串，原文件仍留在块里。"""
     kind = block.get("type")
-    if kind == "text":
+    if kind == "text":#文本块直接返回文本
         return block.get("text") or ""
-    if kind == "table":
+    if kind == "table":#表格块返回说明，表题，表格内容，表注
         parts = [
             block.get("text") or "",
             " ".join(block.get("table_caption") or []),
@@ -128,18 +128,18 @@ def embed_text(block):
             " ".join(block.get("table_footnote") or []),
         ]
         return "\n".join(part for part in parts if part)
-    if kind == "equation":
+    if kind == "equation":#共十块返回LaTeX和说明
         parts = [block.get("latex") or "", block.get("text") or ""]
         return "\n".join(part for part in parts if part)
-    if kind == "image":
+    if kind == "image":#图片块返回图注和说明，图片本身不参与嵌入
         parts = [
             " ".join(block.get("image_caption") or []),
             block.get("text") or "",
         ]
         return "\n".join(part for part in parts if part)
-    if kind == "video":
+    if kind == "video":#视频块返回视频注和说明，视频本身不参与嵌入
         return "\n".join(block.get("video_caption") or [])
-    if kind == "audio":
+    if kind == "audio":#音频块返回音频注和说明，音频本身不参与嵌入
         return "\n".join(block.get("audio_caption") or [])
     return block.get("content") or block.get("text") or ""
 

@@ -18,6 +18,8 @@ from datetime import datetime
 
 import streamlit as st
 
+from ui_rag_progress import push_progress
+
 st.set_page_config(page_title="知识库助手", layout="wide")
 
 # 资料 txt、对话记录和向量索引的登记都放在脚本所在目录，不跟工作目录走
@@ -78,9 +80,16 @@ st.markdown(
         height: auto !important;
         overflow: visible !important;
     }
-    /* 贴底脚本注入的 html 不占消息区高度 */
+    /* 贴底脚本注入的 html 不占消息区高度；回答进度面板要保留可见 */
     .st-key-messages [data-testid="stHtml"] {
         display: none;
+    }
+    .st-key-messages .st-key-rag_progress [data-testid="stHtml"] {
+        display: block !important;
+        width: 100%;
+    }
+    .st-key-messages .st-key-rag_progress {
+        min-width: min(100%, 42rem);
     }
     /* 聊天气泡：用户靠右，回答靠左，宽度随内容收拢 */
     .st-key-messages [data-testid="stChatMessage"] {
@@ -115,6 +124,10 @@ st.markdown(
     }
     .st-key-messages [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) {
         margin-right: auto;
+    }
+    .st-key-messages [data-testid="stChatMessage"]:has(.st-key-rag_progress) {
+        width: min(92%, 46rem);
+        max-width: min(92%, 46rem);
     }
     .st-key-messages [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) [data-testid="stMarkdownContainer"] {
         background: light-dark(#ffffff, #1c1f26);
@@ -796,10 +809,16 @@ with message_box:
         # 检索要几秒，先打开贴底，生成过程中视口跟着往下走
         _pin_chat_to_bottom()
         with st.chat_message("assistant"):
-            with st.spinner("正在检索并回答"):
-                # 只把当前这句交给模型，不附带更早的 messages
-                history=current["messages"][:-1]
-                answer = get_rag_service().ask(prompt,history)
+            with st.container(key="rag_progress"):
+                progress_slot = st.empty()
+            # 只把当前这句交给模型，不附带更早的 messages
+            history = current["messages"][:-1]
+
+            def _on_rag_progress(state):
+                push_progress(progress_slot, state)
+
+            answer = get_rag_service().ask(prompt, history, on_progress=_on_rag_progress)
+            progress_slot.empty()
             st.markdown(answer)
         current["messages"].append({"role": "assistant", "content": answer})
         # 刚聊过的这段挪到历史列表最前

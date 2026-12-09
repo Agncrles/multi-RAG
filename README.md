@@ -1,6 +1,8 @@
 # RAG 知识库问答
 
-这一版把资料从纯 txt 扩成 txt、PDF 和 DOCX。PDF 与 Word 先由 G 盘上的 MinerU 拆成按阅读顺序排列的内容块；图片、表格和公式再带上周围正文写成说明，然后和正文一起嵌入 Chroma。提问时仍先检索再回答。命中图片块时，把原图和文字一起交给视觉模型；没有图片时仍用对话模型。本地没有片段时，再走千帆网页搜索或模型自身知识。
+这一版在上一版的基础上加了两件事：**按文献与表号/图号精确定位片段**，以及**把检索范围锁定在单篇文献内**。上一版的问题是：问「这篇文献的 table1 在对比什么」时，`table1` 这种词只有「身份」没有「内容」，向量检索和重排都抓不住它，最终答成了另一篇论文的另一张表；而且检索是全库范围的，刚聊完 A 论文，接着问「这篇文献用了哪些数据集」，会召回 B、C 论文的片段。
+
+资料解析部分仍是 txt、PDF 和 DOCX：PDF 与 Word 由 G 盘上的 MinerU 拆成按阅读顺序排列的内容块，图片、表格和公式再带上周围正文写成说明，然后和正文一起嵌入 Chroma。提问时先判断在问哪篇文献、有没有提到表号图号：提到就直接到 `content_list.json` 里按 caption 定位那一个块，跳过检索；没提到就走向量检索，锁定了文献就只在该文件内召回。拿到片段后，命中图片就连原图交给视觉模型，只命中文字就用对话模型根据片段回答；一段都没有，再走千帆网页搜索或模型自身知识。
 
 嵌入、对话、视觉和重排序都走硅基流动，密钥放在 `RAG案例/.env` 的 `SILICONFLOW_API_KEY` 里。网页搜索的密钥是同一个文件里的 `QIANFAN_ACCESS_TOKEN`。MinerU 装在 `G:\MinerU`，不装进本案例的 Python 环境。
 
@@ -8,11 +10,23 @@
 
 ## 一、这一版做了什么
 
+**新增：锁定是哪篇文献。** 问答历史里每段助手回答末尾都有 `参考资料：文件名` 行，`_history_sources` 从后往前抽出文件名并按「越近越靠前」去重；它和 `_all_sources`（库里全部文件名）一起构成候选池。`_pick_source` 按三条规则挑一篇：精确匹配（取最长 key，避免 `GraphRAG` 抢走 `GraphRAG-R1`）、模糊匹配（救「HippoRAG 漏了个 2」这类漏字错字）、代词继承（问题里有「这篇」「它」时继承最近引用的一篇）。分数接近时宁可放弃——锁错比不锁更糟，会直接排除正确答案。
+
+**新增：按表号图号直接定位。** 问题里出现 `table1`、`Fig. 2`、`图3`、`表1` 时，`_figure_ref` 抽出 `(kind, number)`，`_find_ref_block` 到 `content_list.json` 的 caption 里找那一个块，包成 `Document` 后**跳过向量检索和重排**。实测锁定 HippoRAG2 后问「这篇文献的 table1 在对比什么」，10 段候选的重排分全部低于 0.35，正确的 Table 1 被刷掉；而结构匹配稳定排第 1，且整个定位过程只要 2 毫秒。
+
+**新增：向量检索也限定在单篇文献内。** `similarity_search` 加了 `source` 参数，用 Chroma 的 `where={"source": ...}` 过滤。锁定的文档一条都没召回时退回全库重查——文档都有几百段，正常查询不可能 0 条，0 条就是锁错或没入库的信号。
+
+**新增：检索进度面板。** `ui_rag_progress.py` 把 `ask_tracked` 上报的状态渲染成步骤条和日志列表，每一阶段显示标题、耗时和徽标（「结构定位」或「重排已执行」），能一眼看出这轮走的是哪条检索线路。
+
+**其它**：依赖补了 `rapidfuzz`（文件名模糊匹配）；`requirements.txt` 之前缺它，换机器会 `ImportError`。
+
+以下是上一版已有的能力，未改动：
+
 - **解析**：`parsers.py` 接收 txt、pdf、docx。txt 整篇成一块。pdf 和 docx 通过子进程调用 `mineru_export.py`，使用 MinerU basic 的 ONNX 模型，输出 Content List。ONNX 固定在 CPU 上跑，因为本机 RTX 2050 只有 4GB 显存。页眉页脚丢掉，表格转成 Markdown，图片落到 `data/assets/`。
 - **上下文说明**：`modalities.py` 给图片、表格、公式写说明。取当前页及前后各一页的正文，最多 2000 字，写进块的 `text`。图片路径仍只记在图片块上，周围正文不带链接。
 - **入库**：`knowledge.py` 先说明、再保存 `文件名.content_list.json`，再切块嵌入。正文按 300 字切开，表格、公式、图片整块保留。指纹按 content_list 的 JSON 计算。metadata 增加 `block_type`、`page_idx`、`img_path`。
 - **回答**：`rag.py` 检索到仍存在的图片路径时，走 `Qwen3-VL-8B`；否则走 `DeepSeek-V3.2`。网页搜索和多轮改写也用这个对话模型。
-- **资料**：`data/` 里除了原来的中文 txt，还有从 `RAG论文` 复制来的 11 份论文 PDF。旧向量没有说明和图片路径，这些 PDF 需要重新执行入库才会进入新链路。
+- **资料**：`data/` 里除了原来的中文 txt，还有从 `RAG论文` 复制来的 11 份论文 PDF。
 
 还没有做知识图谱，也没有做视频转写。命中图片周围的正文时，不会自动把原图送给视觉模型。
 
@@ -21,11 +35,14 @@
 ## 二、它能做什么
 
 - **网页上传资料**：左下角选 txt、pdf 或 docx，点「解析并入库」，然后在右侧提问。
+- **按表号图号定位**：问「这篇文献的 table1 在对比什么」「Fig. 2 画了什么」时，直接到 `content_list.json` 里按 caption 找到那一个块，不走向量检索，2 毫秒完成。
+- **锁定文献后只在该文件内检索**：刚聊完某篇论文，接着问「这篇文献用了哪些数据集」，只在那篇里召回，不会串到别的论文。
 - **带来源的回答**：资料里有答案时按资料回答，并在末尾给出 `参考资料：文件名`。
 - **看图回答**：检索命中图片块，且图片文件还在时，视觉模型同时看到文字片段和原图。
 - **多轮追问**：带「它」「呢」这类省略时，先补全成独立问题再检索。换话题的完整问题保持原句。
 - **资料没有时再搜网页**：本地重排后没有任何相关片段，才调用千帆搜索；搜索也没有结果，才让模型用自身知识回答，且不标注来源。
 - **多段历史对话**：左侧列表可新开、切换对话，记录存在 SQLite 里。
+- **检索过程可见**：等待时有步骤条和日志，能看出这轮走的是结构定位还是向量检索、各自花了多久。
 - **浅色 / 暗色**：右上角 Streamlit 菜单里切换，样式在 `.streamlit/config.toml`。
 - **索引自动重建**：切块长度、分隔符、嵌入模型、向量维度或距离度量一变，自动清空旧向量重新入库。
 
@@ -50,8 +67,14 @@ flowchart TD
     EMB --> DB[("SQLite documents<br/>content_list 的 MD5")]
 
     Q["问题 + 最近对话"] --> RW["rag._rewrite"]
-    RW --> QEMB["问题向量"]
-    QEMB --> TOP["向量召回 10 段"]
+    RW --> LOCK["rag._pick_source<br/>锁定是哪篇文献"]
+    LOCK --> REF{"提到表号/图号?"}
+    REF -->|是| FIND["rag._find_ref_block<br/>读 content_list.json 按 caption 定位"]
+    REF -->|否| QEMB["问题向量"]
+    FIND --> FOUND{"找到块?"}
+    FOUND -->|是| HAS
+    FOUND -->|否| QEMB
+    QEMB --> TOP["向量召回 10 段<br/>锁定文献时加 source 过滤"]
     CHROMA --> TOP
     TOP --> RERANK["bge-reranker 留下最多 3 段"]
     RERANK --> HAS{有片段?}
@@ -75,6 +98,7 @@ flowchart TD
 | 图片、表格、公式说明 | `modalities.py` | `describe_blocks`、`nearby_text` |
 | 切块 + 向量化 + 入库 | `knowledge.py` | `upload_by_file`、`upload_blocks`、`sync_index` |
 | 检索 + 重排序 | `vector_stores.py` | `similarity_search`、`rerank` |
+| 锁定文献 + 结构定位 | `rag.py` | `_history_sources`、`_pick_source`、`_figure_ref`、`_find_ref_block`、`_block_to_doc` |
 | 问答编排 | `rag.py` | `ask`、`_image_paths`、`_ask_with_images` |
 | 网页界面 | `app_file_upload.py` | 上传、历史对话、调用上面两个服务 |
 
@@ -112,9 +136,20 @@ flowchart TD
 
 ## 五、关键实现细节
 
-### 1. 两层检索：先召回再精排
+### 1. 三种检索方式：结构定位、向量召回、重排
 
-向量检索擅长快速缩小范围，但对语义相近的干扰项不够敏感。这里先取 10 段候选，再调用硅基流动重排序接口打分：
+问题里提到表号或图号（`table1`、`Fig. 2`、`图3`、`表1`）时，不走向量检索。先 `_pick_source` 判断在问哪篇文献，再 `_find_ref_block` 直接到 `content_list.json` 的 caption 里按编号找那一个块：
+
+```python
+source_filter = _pick_source(question, history, pool=_all_sources())
+ref = _figure_ref(question)                       # ("table", 1)
+block = _find_ref_block(source_filter, *ref)      # 读 JSON 按 caption 匹配
+docs = [_block_to_doc(block, source_filter)]
+```
+
+**这一步必须跳过重排。** 实测锁定 HippoRAG2 后问「这篇文献的 table1 在对比什么」，10 段候选的重排分全部低于 0.35，正确的 Table 1 被刷掉——因为 `table1` 只有「身份」没有「内容」，重排器无从判断。结构匹配是精确查找，目标是确定的，不该再让语义模型投一次票。
+
+没提到表号图号，才走向量召回：先取 10 段候选，再调用硅基流动重排序接口打分。
 
 ```python
 candidates = self.similarity_search(query, config.retrieve_k)   # 10
@@ -122,6 +157,28 @@ return self.rerank(query, candidates, config.rerank_k)          # 3
 ```
 
 重排后还会丢掉分数低于 `rerank_score_min = 0.35` 的片段。**这一步是「查不到就不硬答」的关键**——如果全被过滤掉，`ask()` 不会拿本地资料编答案，而是先尝试网页搜索。
+
+另外，`similarity_search` 现在支持 `source` 参数，锁定了文献时只在该文件内检索：
+
+```python
+candidates = self.similarity_search(query, config.retrieve_k, source_filter)
+```
+
+这样「这篇文献用了哪些数据集」不会召回别的论文。**锁定的文档一条都没召回时退回全库**——文档都有几百段，正常查询不可能 0 条，0 条就是锁错或没入库的信号。
+
+### 1.1 怎么判断在问哪篇文献
+
+历史里每段助手回答末尾都有 `参考资料：文件名` 行，`_history_sources` 从后往前抽出文件名并按「越近越靠前」去重。它和 `_all_sources`（库里全部文件名）一起构成候选池。
+
+`_pick_source` 按三条规则挑：
+
+- **精确**：文件名的 key 出现在问题里，取最长的那个。`GraphRAG-R1` 的 key 是 `graphragr1`，比 `GraphRAG` 的 `graphrag` 长，不会被误抢。
+- **模糊**：救漏字和错别字，比如「HippoRAG 漏了个 2」。三个门槛——key 不短于 6 个字符、`partial_ratio >= 0.85`、比第二名高 0.10。还要求命中窗口不短于 `len(key) - 1`，否则 `search` 撞 `searchr1` 只对上开头也算命中。
+- **代词继承**：问题里有「这篇」「它」时，继承候选里最近引用的一篇。
+
+挑不出来就返回空串走全库检索。**分数接近时宁可放弃**——锁错比不锁更糟，会直接排除正确答案。
+
+key 的算法：去扩展名、剥掉末尾 arXiv 号、转小写、去掉空白和 `_-.`。问题侧用同一口径归一化，否则「GraphRAG R1」的空白会让它匹配不上 `graphragr1`。
 
 ### 2. 多轮对话先改写再检索
 
@@ -184,7 +241,8 @@ RAG案例/
 ├── modalities.py           # 给 content_list 里的图片、表格、公式补一段可检索的文字说明，不切块，也不生成向量。
 ├── knowledge.py            # 知识库入库，把解析和说明之后的 content_list 切成片段、变成向量，写入 Chroma 和 SQLite。
 ├── vector_stores.py        # 向量检索与重排序，只读 Chroma，不解析文件，也不调用视觉模型。
-├── rag.py                  # 问答编排，负责改写问题、检索、决定用哪个模型回答，以及在答案末尾附上文件名。
+├── rag.py                  # 问答编排，负责改写问题、锁定文献、按表号图号定位、检索、决定用哪个模型回答，以及在答案末尾附上文件名。
+├── ui_rag_progress.py      # 把 ask_tracked 上报的进度状态渲染成步骤条和日志列表，纯 HTML/CSS，不发请求。
 ├── app_file_upload.py      # Streamlit 聊天页，只负责界面、上传和历史，解析与回答都调用别的模块。
 ├── boot.bat                # 双击后检查 Python、安装依赖并打开网页。
 ├── requirements.txt        # boot.bat 安装依赖时使用的版本。
@@ -286,17 +344,36 @@ python vector_stores.py   # 内部写死了问题：我的体重180斤，尺码�
 ## 九、已知限制
 
 - **网页搜索只在本地检索为空时触发**：资料里能搜到片段时，不会再去查实时网页。
+- **本地检索为空就联网，不看问题是否需要实时信息**：常识题本地未命中也白调一次千帆搜索，网页摘要还可能干扰直答。
+- **追问改写靠关键词门 `_needs_history`，误报漏报并存**：「呢」「其他」会误伤完整问题，「怎么部署？」这类无标记追问又漏掉；漏报只伤召回，但会串联触发上一条的联网兜底。
 - **千帆查询很短**：一个问题大约 72 个长度单位，超长会被截断。
 - **txt 必须是 UTF-8**：非 UTF-8 编码会提示「不是 UTF-8 文本」，不会入库。pdf 和 docx 由 MinerU 解析。
 - **图片路径不写进周围正文**：只有图片块的 metadata 带 `img_path`。上下文放在图片说明里。
 - **扫描件取决于 MinerU basic**：没有文字层的页面要靠 OCR。这一版没有下载更大的 VLM 解析档位。
 - **`max_split_char_number` 目前未被使用**：配置里保留了，但没有代码引用它。
+- **降级链只兜「搜不到」不兜「搜不了」**：`_web_search` 和 `rerank` 只捕获 `HTTPError`，超时、断网抛出的 `URLError`/`TimeoutError` 直接穿透，`ask()` 及界面层都没有 try/except——网络一抖整个问答崩溃，走不到模型直答的兜底。
+- **【模型回答】标记只能撤来源、不能验来源**：模型幻觉但忘写标记时，编造的答案会被贴上真实文件名。且 `docs` 非空时把 3 段的来源全部列上，不分辨模型实际用了哪几段。
+- **同名文件撞库**：`source` 用 basename 作主键，不同路径的同名文件会在 documents 表和 Chroma 里互相删除、覆盖。
+- **MinerU 子进程无超时、说明调用无重试**：解析卡死时网页上传永久转圈；一个图片/表格说明失败，整份文件入库失败。
+- **入库先删后写，非事务**：`add` 失败时旧片段已被删除，文件在库里消失但指纹记录还在。改说明相关配置（模型、prompt）也不会让已有的 content_list 失效，旧说明静默沿用。
+- **锁定文献会削弱跨文档对比**：刚聊完 HippoRAG2 再问「它和 GraphRAG 有什么区别」，`_pick_source` 继承 HippoRAG2，向量检索只在它内部召回，GraphRAG 那边的内容一段都拿不到，回答会变成单方面描述。目前没有对「对比」「区别」这类词做豁免。
+- **结构定位只认单张表/图**：问「Table 1 和 Table 2 的区别」只取 Table 1。也不支持「第二个表」这种序数说法。
+- **表号匹配依赖 caption**：如果某份 PDF 的表格 caption 里没有编号（或编号写在页脚），结构定位会失败并退回向量检索，不会报错。
+- **`_pick_source` 的模糊匹配有硬门槛**：key 少于 6 个字符的文件（如 `A-RAG` 的 `arag`）不参与模糊匹配，只能靠精确或代词继承。打错字时救不回来。
 - **还没有知识图谱和视频转写**。
 
 ---
 
 ## 十、可以继续做的事
 
+- 给联网搜索加「时效性闸门」：本地为空时先判断是否需要实时信息（关键词或 LLM 路由），不需要的直接走 `direct_prompt`。
+- 删掉 `_needs_history` 关键词门，有历史就改写：prompt 本来就写了「完整就原样输出」，代价是第二轮起每轮多一次改写调用。
+- 双路召回报底改写失真：原问题和改写后的问题都检索、去重合并后统一重排，改写带偏时原问题的召回仍在候选池里。
+- 给降级链补「失败的失败」：`_web_search`、`rerank` 补捕获 `URLError`/`TimeoutError`，联网失败降级 `direct_chain`，重排失败按召回顺序取前 `rerank_k` 段；`ask()` 加总异常保护，保证任何环节出错都有回答返回。
+- 来源标注改成「用哪段标哪段」：让 prompt 要求模型在答案末尾标注用到的资料编号，再映射回文件名。既解决「3 段来源全列」，也给【模型回答】标记加一道验证，幻觉答案不再轻易披上证据外衣。
+- `source` 主键换成内容哈希或带相对路径，避免同名文件互相删除。
+- MinerU 子进程加 `timeout`；describe 系列调用加重试，说明结果按块增量落盘，避免一张图失败整份文件重来。
+- 入库改成「先写新片段、成功后再删旧片段」；把说明配置（模型、prompt 版本）纳入 content_list 指纹，配置变更后自动重新生成说明。
 - 建知识图谱：正文块和图片说明互相连接，从文字也能找回原图。
 - 命中周围正文时，按 content_list 的顺序把相邻图片一并取出。
 - 换对话或视觉模型：改 `config_data.py` 里的 `chat_model_name`、`vision_model_name`。

@@ -16,16 +16,21 @@ import base64
 import json
 import mimetypes
 import os
+import time
 import urllib.error
 import urllib.request
+import re
 
+from rapidfuzz import fuzz
 from langchain_core.messages import HumanMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import PromptTemplate
+from langchain_core.documents import Document
+from knowledge import connect_db
+from parsers import content_list_path, embed_text, load_content_list
 
 import config_data as config
 import vector_stores as vs
-
 _MODEL_MARK = "【模型回答】"
 
 
@@ -36,10 +41,10 @@ def _own_answer(answer):#如果答案以【模型回答】开头，则返回答�
     return text[len(_MODEL_MARK):].lstrip(" ：:\n")
 
 
-def _image_paths(docs):
+def _image_paths(docs):#docs为命中片段的列表，由rerank函数返回，类型是list[Document]
     """取出命中片段里真实存在的图片路径，按出现顺序去重。"""
     paths = []
-    for doc in docs:
+    for doc in docs:    #metadata里有img_path字段，类型是str，表示图片路径
         path = (doc.metadata or {}).get("img_path") or ""
         if path and os.path.isfile(path) and path not in paths:
             paths.append(path)
@@ -71,11 +76,11 @@ def _format_docs(docs):
 _FOLLOWUP_MARKS = ("它", "他", "她", "这个", "那个", "这些", "那些", "上述", "上面", "刚才", "前面", "该图", "这张", "这篇", "继续", "再讲", "再说", "呢")
 
 
-def _compact(text):
-    return "".join((text or "").split())
+def _compact(text):#通用字符串去空格
+    return "".join((text or "").split()) 
 
 
-def _needs_history(question):
+def _needs_history(question):#如果问题中包含代词则需要上下文语境改写问题
     """完整的新问题不拿去改写。只有代词、省略或「呢」才需要上文。"""
     return any(mark in question for mark in _FOLLOWUP_MARKS)
 
@@ -94,6 +99,159 @@ def _format_history(history,max_messages=6):
         lines.append(f"{speaker}：{message['content']}")
     return "\n".join(lines)
 
+def _history_sources(history):#从历史对话里提取参考文献
+    sources=[]
+    for message in reversed(history):
+        if message["role"]!="assistant":
+            continue
+        content=message.get("content") or ""
+        source=re.search(r"参考资料：(.*)",content)
+        if not source:
+            continue
+        for name in source.group(1).split("、"):
+            name=name.strip()
+            if name and name not in sources:
+                sources.append(name)
+    return sources
+
+def _source_key(filename):
+    """把文件名压成便于在问题里比对的紧凑形式。
+
+    HippoRAG2_2502.14802.pdf -> hipporag2
+    GraphRAG-R1_2507.23581.pdf -> graphragr1
+    尺码推荐.txt -> 尺码推荐
+    """
+    stem = os.path.splitext(filename)[0]           # 去掉任意扩展名，不依赖 re.split 的结果个数
+    stem = re.sub(r"_\d{4}\.\d{4,5}$", "", stem)   # 只剥末尾的 arXiv 号，不误伤中间的
+    return re.sub(r"[\s_\-.]+", "", stem.lower())  # 统一小写并去掉分隔符
+
+# 模糊匹配的三个门槛。短 key 不做模糊，否则 arag(4) 会被 "rag" 凑出高分。
+FUZZY_MIN_KEY = 6
+FUZZY_CUTOFF = 0.85
+FUZZY_MARGIN = 0.10
+
+
+def _norm_text(text):
+    """和 _source_key 同一口径：去空白、分隔符，转小写。
+
+    空白必须去掉，否则「GraphRAG R1」的 "graphragr1" 匹配不上。
+    """
+    return re.sub(r"[\s_\-.]+", "", (text or "").lower())
+
+
+def _pick_source(question, history,pool=None):
+    """从历史引用过的文献里挑一篇锁定，挑不出返回空串。"""
+    recent = _history_sources(history)          # 按轮次倒序，只用于代词继承
+    candidates = recent if pool is None else pool
+    if not candidates:
+        return ""
+
+    q = _norm_text(question)
+
+    # 情况1：问题里直接点出了文献。取最长 key，避免 graphrag 抢走 graphragr1。
+    named = [
+        (len(_source_key(name)), name)
+        for name in candidates
+        if len(_source_key(name)) >= 2 and _source_key(name) in q
+    ]
+    if named:
+        return max(named)[1]
+
+    # 情况2：模糊匹配救漏字和错别字。partial_ratio 找 key 在问题里的最佳子串，
+    # 比整串 ratio 合适，因为问题是长句、key 只是几个字符。
+    # 还要看命中窗口的长度：窗口比 key 短太多，说明只匹配上了开头几个字母，
+    # 比如 "search" 撞上 "searchr1" 只能对上 6/8 个字符，这种不算真命中。
+    scored = []
+    for name in candidates:
+        key = _source_key(name)
+        if len(key) < FUZZY_MIN_KEY:
+            continue
+        align = fuzz.partial_ratio_alignment(key, q)
+        if align is None:
+            continue
+        window = align.dest_end - align.dest_start
+        if window < len(key) - 1:
+            continue
+        scored.append((align.score / 100, name))
+    scored.sort(reverse=True)
+    if scored:
+        top_score, top_name = scored[0]
+        second_score = scored[1][0] if len(scored) > 1 else 0.0
+        # 既要分数够高，也要明显领先第二名。分数接近时宁可放弃，锁错比不锁更糟。
+        if top_score >= FUZZY_CUTOFF and top_score - second_score >= FUZZY_MARGIN:
+            return top_name
+
+    # 情况3：问题用代词或省略，继承候选里最近引用的一篇
+    if _needs_history(question):
+        return recent[0] if recent else ""
+
+    # 都不满足：不加过滤，让全库参与检索
+    return ""
+
+def _all_sources():#从数据库中获取所有文件名
+    """库里已入库的全部文件名，供「问题直接点名文献」时当候选池。"""
+    conn = connect_db()
+    try:
+        rows = conn.execute("SELECT source FROM documents").fetchall()
+    finally:
+        conn.close()
+    return [row["source"] for row in rows]
+
+_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+# 问题里提到表号或图号。kind 统一用 image，和 content_list 的 type 字段一致。
+_TABLE_REF = re.compile(r"(?:table|表格|表)\s*([0-9]{1,2})", re.IGNORECASE)
+_FIGURE_REF = re.compile(r"(?:figure|fig\.?|图)\s*\.?\s*([0-9]{1,2})", re.IGNORECASE)
+
+
+def _figure_ref(question):
+    """从问题里抽出 (kind, number)，如 ("table", 1)。没提表号图号返回 None。"""
+    match = _TABLE_REF.search(question or "")
+    if match:
+        return ("table", int(match.group(1)))
+    match = _FIGURE_REF.search(question or "")
+    if match:
+        return ("image", int(match.group(1)))
+    return None
+
+
+def _find_ref_block(source, kind, number):
+    """在 source 的 content_list.json 里按表号或图号定位块，找不到返回 None。
+
+    只比 caption，不比 text。text 是describe 生成的说明，措辞随文档而变，
+    拿它匹配表号会在别的文档上漏掉或抓错块。
+    """
+    file_path = os.path.join(_DATA_DIR, source)
+    if not os.path.isfile(content_list_path(file_path)):
+        return None
+
+    if kind == "table":
+        pattern = re.compile(rf"^\s*table\s+{number}(?!\d)", re.IGNORECASE)
+        caption_key = "table_caption"
+    else:
+        pattern = re.compile(rf"^\s*fig(?:ure)?\.?\s*{number}(?!\d)", re.IGNORECASE)
+        caption_key = "image_caption"
+
+    for block in load_content_list(file_path):
+        if block.get("type") != kind:       # 必须按类型过滤，否则正文里提到 Table 1 也会被抓
+            continue
+        for caption in block.get(caption_key) or []:
+            if pattern.search(caption):
+                return block
+    return None
+
+
+def _block_to_doc(block, source):
+    """把 content_list 里的一个块包成 Document，metadata 键名和向量库里的保持一致。"""
+    return Document(
+        page_content=embed_text(block),
+        metadata={
+            "source": source,
+            "block_type": block.get("type"),
+            "page_idx": block.get("page_idx"),
+            "img_path": block.get("img_path") or "",
+        },
+    )
 
 def _search_query(text):
     # 千帆按「一个汉字算两个字符」截断，超长只取前面一段
@@ -152,33 +310,28 @@ class RagService(object):           # 定义RAG服务
         self.prompt_template = PromptTemplate.from_template(config.prompt_template)
         self.direct_template = PromptTemplate.from_template(config.direct_prompt)
         self.chat_model = config.chat_model
-        self.chain = self._get_chain()
+        self.chain = self.prompt_template | self.chat_model | StrOutputParser()
         self.direct_chain = self.direct_template | self.chat_model | StrOutputParser()
         self.rewrite_template = PromptTemplate.from_template(config.rewrite_prompt)
         self.rewrite_chain = self.rewrite_template | self.chat_model | StrOutputParser()
         self.web_template = PromptTemplate.from_template(config.web_prompt)
         self.web_chain = self.web_template | self.chat_model | StrOutputParser()
 
-    def _get_chain(self):            # 获取链
-        return (
-            self.prompt_template   # 填好prompt模版，返回的是StringPromptValue类型
-            | self.chat_model     #传给模型，模型返回AIMessage类型
-            | StrOutputParser()   # 将模型输出转换为字符串
-        )
-
-    def _rewrite(self, question, history):
-        if not history or not _needs_history(question):
+    def _rewrite(self, question, history):#改写问题
+        if not history or not _needs_history(question):#判断是否有历史或者是否需要改写
             return question
         rewritten = self.rewrite_chain.invoke({
             "history": _format_history(history),
             "question": question,
-        }).strip()
-        if not rewritten:
+        }).strip()#调用改写链，返回模型改写后的问题
+        if not rewritten:#兜底，如果模型改写后问题为空就返回原问题
             return question
         # 模型有时会把上一句原样交回来，当前问题里的词一个都没留下
         previous = _compact(_previous_user_text(history))
         rewritten_n = _compact(rewritten)
         if previous and previous in rewritten_n and _compact(question) not in rewritten_n:
+            #这三个条件是：1.有上一句 2.上一句在改写后的问题中 3.当前问题不在改写后的问题中
+            #为了防止模型直接复述上一个问题，第三个条件是防止误判，如果当前问题不在改写后的问题中，则返回原问题
             return question
         return rewritten
 
@@ -201,46 +354,247 @@ class RagService(object):           # 定义RAG服务
         answer = config.vision_model.invoke([HumanMessage(content=content)])
         return _message_text(answer)
 
-    def ask(self, question,history=None):
-        history=history or []
-        search_question=self._rewrite(question,history)
-        docs = self.vector_service.get_retriever().invoke(search_question)#从向量库取出与问题相关片段
-        history_text=_format_history(history) or "无"
-        if not docs: #本地没有相关片段时，先搜网页，再交给对话模型
-            web = _web_search(search_question)
-            if not web:
-                return self.direct_chain.invoke({
+    def ask(self, question, history=None, on_progress=None):
+        answer, _state = self.ask_tracked(question, history, on_progress=on_progress)
+        return answer
+
+    def ask_tracked(self, question, history=None, on_progress=None):
+        """分步执行问答，并通过 on_progress 上报界面用的进度状态。"""
+        history = history or []
+        started = time.perf_counter()
+        started_ms = int(time.time() * 1000)
+        logs = []
+
+        def elapsed():
+            return time.perf_counter() - started
+
+        def emit(macro_step, progress_pct, **extra):
+            state = {
+                "macro_step": macro_step,#当前步骤编号
+                "progress_pct": progress_pct,#当前进度百分比
+                "started_ms": started_ms,#问题开始时间
+                "logs": logs,#到目前为止的步骤日志列表
+                "done": False,#是否完成
+                **extra,#额外状态信息
+            }
+            if on_progress:
+                on_progress(state)
+            return state
+
+        def mark_done(title):
+            if not logs:
+                return
+            if logs[-1].get("title") == title:
+                logs[-1]["status"] = "done"
+                logs[-1]["elapsed_sec"] = elapsed()
+
+        logs.append(
+            {
+                "title": "正在接收问题...",
+                "detail": "准备连接并处理当前问题。",
+                "status": "done",
+                "elapsed_sec": elapsed(),
+            }
+        )
+        emit(1, 8)
+
+        rewrite_start = time.perf_counter()
+        search_question = self._rewrite(question, history)#改写问题
+        rewrite_sec = time.perf_counter() - rewrite_start
+        if search_question.strip() != question.strip():
+            #如果改写后的问题与原问题不同，则记录日志
+            logs.append(
+                {
+                    "title": "正在理解多轮追问...",
+                    "detail": f"已结合上下文改写检索问句（{rewrite_sec:.2f} 秒）。",
+                    "status": "done",
+                    "elapsed_sec": elapsed(),
+                }
+            )
+            emit(1, 12)
+
+        history_text = _format_history(history) or "无"
+
+        logs.append(
+            {
+                "title": "正在检索向量索引...",
+                "detail": "在知识库中召回候选片段。",
+                "status": "active",
+            }
+        )
+        emit(1, 18)
+
+        # 先看能不能按表号或图号直接定位。命中就跳过检索和重排，
+        # 因为重排器看不懂「table1」这种只有身份没有内容的词，会把正确的表刷掉。
+        # 候选池用全库文件名，这样新对话第一句直接点名文献也能锁定；
+        # 传 history 是为了「这篇/它」这类代词能继承上一轮引用过的文件。
+        source_filter = _pick_source(question, history, pool=_all_sources())
+        ref = None
+        if source_filter:#锁定不到文献就不抽编号，不知道是哪篇时表号没意义
+            # 先抽原句。改写可能把「table1」抹掉或换说法，原句更可靠；抽不到再用改写句兜底。
+            ref = _figure_ref(question) or _figure_ref(search_question)
+        # ref 为空表示这轮没提表号图号，block 保持 None，直接走下面的向量检索
+        block = _find_ref_block(source_filter, ref[0], ref[1]) if ref else None
+
+        if block:#结构定位命中：只取这一个块，不查向量库也不重排
+            docs = [_block_to_doc(block, source_filter)]#块包成 Document，img_path 会带进 metadata
+            candidates = docs#赋给 candidates，让下游的 if candidates 和 len(candidates) 照常工作
+            retrieve_sec = rerank_sec = 0.0#这两步都没发生，耗时记 0
+            image_count = len(_image_paths(docs))
+            kind_label = "表" if ref[0] == "table" else "图"#日志里用中文，比 table/image 好读
+            rerank_badge = "结构定位"#和另一条路的「重排已执行」区分开，一眼看出走的哪条
+            # page_idx 从 0 起，显示时 +1 转成人类页码
+            page_label = int(block.get("page_idx") or 0) + 1
+            retrieve_detail = (
+                f"按{kind_label} {ref[1]} 直接定位到 {source_filter}"
+                f"（第 {page_label} 页）"
+                f"{f'，关联图片 {image_count} 张' if image_count else ''}，跳过向量检索。"
+            )
+        else:#没定位到，走原来的向量检索加重排
+            retrieve_start = time.perf_counter()
+            # 带上 source_filter：这轮锁定了文献就在它内部检索，避免跨文档串台。
+            # 走到这里有两种可能：没提表号图号（ref 为空），或提了但 JSON 里没有这个编号。
+            # 两种情况下「是哪篇文献」都还是有效信息，所以照样过滤。
+            candidates = self.vector_service.similarity_search(
+                search_question, config.retrieve_k, source_filter
+            )#调用向量检索，返回最多config.retrieve_k个候选片段
+            if source_filter and not candidates:
+                # 锁定的文档里一条都没召回，说明锁错了或那份文档没入库，退回全库再查一次。
+                # 阈值用「完全没有」而不是「少于一半」：你的文档都有几百个片段，
+                # 正常查询不可能 0 条，0 条就是明确的异常信号。
+                candidates = self.vector_service.similarity_search(
+                    search_question, config.retrieve_k
+                )
+                source_filter = ""#清掉，让下面的日志如实反映这轮没有限定范围
+            retrieve_sec = time.perf_counter() - retrieve_start
+
+            rerank_start = time.perf_counter()
+            #调用rerank重排，返回最多config.rerank_k个候选片段
+            docs = self.vector_service.rerank(search_question, candidates, config.rerank_k)
+            rerank_sec = time.perf_counter() - rerank_start
+
+            image_count = len(_image_paths(docs))
+            rerank_badge = "重排已执行" if candidates else ""
+            scope = f"（限定 {source_filter}）" if source_filter else ""#让界面能看出过滤是否生效
+            retrieve_detail = (
+                f"召回 {len(candidates)} 段{scope}，保留 {len(docs)} 段"
+                f"{f'，关联图片 {image_count} 张' if image_count else ''}"
+                f"；召回 {retrieve_sec:.2f} 秒"
+                + (f"，重排 {rerank_sec:.2f} 秒" if candidates else "")
+                + "。"
+            )
+        logs[-1].update(
+            {
+                "detail": retrieve_detail,
+                "badge": rerank_badge,
+                "status": "done",
+                "elapsed_sec": elapsed(),
+            }
+        )
+        emit(2, 45)
+
+        gen_title = "正在依据检索证据生成回答..."
+        gen_detail = "结合召回的文本与图片证据生成答复。"
+        if not docs:
+            gen_title = "正在生成回答..."
+            gen_detail = "本地未命中资料，尝试联网补充或直接由模型回答。"
+        logs.append(
+            {
+                "title": gen_title,
+                "detail": gen_detail,
+                "status": "active",
+            }
+        )
+        emit(2, 55)
+
+        if not docs:#如果没有召回的片段则调用千帆搜索
+            web_start = time.perf_counter()
+            web = _web_search(search_question)#调用千帆搜索，返回网页摘要
+            web_sec = time.perf_counter() - web_start
+            if web:
+                logs.insert(
+                    -1,
+                    {
+                        "title": "正在联网检索补充资料...",
+                        "detail": f"千帆网页摘要已返回（{web_sec:.2f} 秒）。",
+                        "status": "done",
+                        "elapsed_sec": elapsed(),
+                    },
+                )
+                answer = self.web_chain.invoke({
+                    "history": history_text,
+                    "web": web,
+                    "question": question,
+                })
+            else:#如果网络搜索无结果则直接回答
+                if config.qianfan_api_key:
+                    logs.insert(
+                        -1,
+                        {
+                            "title": "联网检索无结果",
+                            "detail": "改由模型在通用知识范围内直接回答。",
+                            "status": "done",
+                            "elapsed_sec": elapsed(),
+                        },
+                    )
+                answer = self.direct_chain.invoke({
                     "question": question,
                     "history": history_text,
                 })
-            answer = self.web_chain.invoke({
-                "history": history_text,
-                "web": web,
-                "question": question,
-            })
-            own_answer = _own_answer(answer)
-            return own_answer if own_answer is not None else answer
-        image_paths = _image_paths(docs)
-        if image_paths:
-            answer = self._ask_with_images(question, docs, history_text, image_paths)
         else:
-            answer = self.chain.invoke(#填好prompt模版，传给模型，模型返回AIMessage类型
-                {"context": _format_docs(docs), "question": question, "history":history_text}
-            )
-        own_answer = _own_answer(answer)#如果答案以【模型回答】开头，则返回答案，否则返回None
+            image_paths = _image_paths(docs)
+            if image_paths:#如果有图片则调用视觉模型
+                gen_detail = f"向视觉模型提交 {len(image_paths)} 张图片与文本片段。"
+                logs[-1]["detail"] = gen_detail
+                emit(2, 60)
+                answer = self._ask_with_images(
+                    question, docs, history_text, image_paths
+                )
+            else:#如果没有图片则调用普通模型
+                answer = self.chain.invoke(
+                    {
+                        "context": _format_docs(docs),
+                        "question": question,
+                        "history": history_text,
+                    }
+                )
+
+        mark_done(gen_title)
+        emit(3, 88)
+
+        logs.append(
+            {
+                "title": "正在整理参考资料...",
+                "detail": "核对回答末尾的资料来源标注。",
+                "status": "active",
+            }
+        )
+        emit(3, 92)
+
+        own_answer = _own_answer(answer)
         if own_answer is not None:
-            return own_answer
-        sources = []
-        for doc in docs: #遍历片段
-            source = doc.metadata.get("source", "未知来源") #获取片段来源
-            if source not in sources: #如果片段来源不在来源列表中，则添加到列表中
-                sources.append(source)
-        if not sources: #如果来源列表为空，直接返回模型回答
-            return answer
-        return answer.rstrip() + "\n参考资料：" + "、".join(sources)
+            final = own_answer
+            cite_detail = "模型已标明为通用知识回答，不附加参考资料。"
+        else:
+            sources = []
+            for doc in docs:
+                source = doc.metadata.get("source", "未知来源")
+                if source not in sources:
+                    sources.append(source)
+            if not sources:
+                final = answer
+                cite_detail = "本轮未命中本地资料，无需附加文件来源。"
+            else:
+                final = answer.rstrip() + "\n参考资料：" + "、".join(sources)
+                cite_detail = f"已附上 {len(sources)} 个文件来源。"
 
-
-
-if __name__ == "__main__":
-    service = RagService()
-    print(service.ask("怎么清理油烟机?"))
+        logs[-1].update(
+            {
+                "detail": cite_detail,
+                "status": "done",
+                "elapsed_sec": elapsed(),
+            }
+        )
+        final_state = emit(3, 100, done=True)
+        final_state["answer"] = final
+        return final, final_state

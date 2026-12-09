@@ -23,7 +23,7 @@ CONTEXT_WINDOW = 1
 MAX_CONTEXT_CHARS = 2000
 
 
-def describe_blocks(blocks):
+def describe_blocks(blocks)->list[dict]:   #blocks就是content_list，content_list由MinerU抽取按版面，通常是一段文字或者一个标题，一个图片一个图表一个公式。
     """按块类型补说明。正文块原样返回。"""
     described = []
     for index, block in enumerate(blocks):
@@ -43,7 +43,7 @@ def describe_blocks(blocks):
     return described
 
 
-def nearby_text(blocks, index):
+def nearby_text(blocks, index):#挑选出最合适的上下文作为图片表格公式周围的上下文一起送给模型解读
     """取出当前块所在页及前后各一页的正文，优先留下离它最近的段落。"""
     current_page = int(blocks[index].get("page_idx") or 0)
     pieces = []
@@ -114,25 +114,35 @@ def describe_equation(block, context=""):
 
 
 def _image_message(prompt, image_path):
-    mime = mimetypes.guess_type(image_path)[0] or "image/png"
+    """把本地图片和提示词打包成一条 HumanMessage，交给视觉模型看图。
+
+    图片只能用 data URI 内联：vision_model 走硅基流动的接口，服务端读不到本机磁盘。
+    content 是 OpenAI 兼容的数组，一个 text 块加一个 image_url 块，顺序即提示在前、图片在后。
+    """
+    mime = mimetypes.guess_type(image_path)[0] or "image/png"   #由后缀推断类型，认不出时按 png 处理
     with open(image_path, "rb") as f:
-        encoded = base64.b64encode(f.read()).decode("ascii")
+        encoded = base64.b64encode(f.read()).decode("ascii")    #base64 转成 ascii 字符串才能放进 json
     return HumanMessage(content=[
-        {"type": "text", "text": prompt},
-        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},
+        {"type": "text", "text": prompt},   #任务要求和图注、周围正文
+        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},   #图片本身，base64 后体积约涨三分之一
     ])
 
 
 def _message_text(message):
+    """从模型返回的 AIMessage 里取出纯文本，三种可能的 content 类型都兜住。
+
+    LangChain 里 content 可能是 str，也可能是 list（每项为 str 或 {"type": "text", "text": ...}）。
+    结果要写回块的 text 字段并参与嵌入，所以这里保证返回值一定是 str，绝不返回 None 或 dict。
+    """
     content = message.content
     if isinstance(content, str):
-        return content.strip()
+        return content.strip()   #纯文本模型最常见的情况
     if isinstance(content, list):
         parts = []
         for item in content:
             if isinstance(item, str):
-                parts.append(item)
+                parts.append(item)   #列表里的裸字符串
             elif isinstance(item, dict):
-                parts.append(item.get("text") or "")
-        return "".join(parts).strip()
-    return str(content).strip()
+                parts.append(item.get("text") or "")   #只取 text，工具调用等非文本块丢掉
+        return "".join(parts).strip()   #多块直接相连，不加分隔符
+    return str(content).strip()   #其他类型兜底，保证调用方拿到字符串

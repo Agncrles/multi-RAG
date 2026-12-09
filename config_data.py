@@ -165,7 +165,7 @@ def _chroma_dir():
 
 chroma_path = _chroma_dir()
 chroma_collection = "knowledge"
-chroma_space = "cosine"
+chroma_space = "cosine" #用余弦相似度计算向量距离
 
 retrieve_k = 10          # 向量检索先拿 10 段
 rerank_k = 3             # 重排后只留 3 段给对话模型
