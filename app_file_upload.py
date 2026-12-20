@@ -10,15 +10,21 @@ Streamlit 聊天页。只负责界面、上传和历史，解析与回答都调�
 RagService 和 KnowledgeBaseService 用缓存留在进程里。改过 rag.py、knowledge.py
 或 config_data.py 后要重启 streamlit run，否则页面仍用旧对象。
 '''
+import html
 import json
 import os
 import sqlite3
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import streamlit as st
 
-from ui_rag_progress import push_progress
+from ui_rag_progress import (
+    build_error_card_from_record,
+    build_rag_progress_html,
+    error_record,
+    push_progress,
+)
 
 st.set_page_config(page_title="知识库助手", layout="wide")
 
@@ -32,6 +38,14 @@ os.makedirs(data_dir, exist_ok=True)
 st.markdown(
     """
     <style>
+    /* 整页同一块底色。顶部栏默认是透明的，不铺平会透出另一层颜色 */
+    .stApp,
+    [data-testid="stHeader"],
+    [data-testid="stToolbar"],
+    [data-testid="stDecoration"] {
+        background: light-dark(#f6f5f2, #0f0e0d) !important;
+        background-image: none !important;
+    }
     .block-container {
         padding-top: 3.5rem;
         padding-bottom: 0.6rem;
@@ -54,25 +68,161 @@ st.markdown(
         max-height: 100%;
         overflow: hidden;
     }
-    /* 左：新对话、标题、历史列表、底部上传。右：标题、说明、消息、输入框 */
+    /* 左：新对话、历史列表、底部设置。右：标题、消息、开关、输入框 */
+    /* 不显式给列模板时隐式列是 max-content，内容会缩成一团，必须 minmax(0, 1fr) 撑满 */
     .stVerticalBlock.st-key-left_pane {
-        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        grid-template-columns: minmax(0, 1fr);
     }
+    /* 右：标题、消息、文献查询开关、输入框。开关单独占一行，贴在输入框上面 */
     .stVerticalBlock.st-key-chat_pane {
-        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr) auto auto;
+        grid-template-columns: minmax(0, 1fr);
     }
-    /* 第三行是唯一滚动的区域：历史列表和消息区 */
-    .stVerticalBlock.st-key-left_pane > :nth-child(3),
-    .stVerticalBlock.st-key-chat_pane > :nth-child(3) {
+    /* 左栏第二行是历史列表，右栏第二行是消息区，只有这两处滚动 */
+    .stVerticalBlock.st-key-left_pane > :nth-child(2),
+    .stVerticalBlock.st-key-chat_pane > :nth-child(2) {
         min-height: 0 !important;
         height: auto !important;
         overflow-x: hidden !important;
         overflow-y: auto !important;
     }
-    /* 左栏第四行是上传，不要被裁切 */
-    .stVerticalBlock.st-key-left_pane > :nth-child(4) {
+    /* 左栏第三行是设置按钮，不要被裁切 */
+    .stVerticalBlock.st-key-left_pane > :nth-child(3) {
         min-height: 0;
         overflow: visible;
+    }
+    /* 设置页：左边栏目、右边内容，两栏都限制在一屏里，右边内容太长才自己滚 */
+    [data-testid="stMain"],
+    [data-testid="stMainBlockContainer"] {
+        overflow: hidden !important;
+        height: 100vh !important;
+        max-height: 100vh !important;
+    }
+    /* 只拉高设置页最外层那一排（栏目 | 内容）。里面的「文献库 | 上传」不要继承这个高度，
+       否则标题列会被压成一个字宽，「文献库」就竖着排。 */
+    .st-key-settings_page > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+    .st-key-settings_page [data-testid="stHorizontalBlock"] {
+        height: auto !important;
+        align-items: start !important;
+    }
+    /* 设置页列宽块不要继承全局「整列撑满视口」，否则文献库标题行会占一屏高 */
+    .st-key-settings_page [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+        height: auto !important;
+        max-height: none !important;
+        min-height: 0 !important;
+    }
+    .stVerticalBlock.st-key-library_head {
+        height: auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+    }
+    .st-key-library_head [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+        height: auto !important;
+        max-height: none !important;
+    }
+    /* 返回箭头上移到 block-container 顶栏留白里，与 Deploy 同一视觉行（不用 fixed，避免被顶栏挡住） */
+    .stVerticalBlock.st-key-settings_topbar {
+        height: auto !important;
+        min-height: 0 !important;
+        margin: -2.9rem 0 0.15rem 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+    }
+    .st-key-settings_topbar [data-testid="stElementContainer"] {
+        width: max-content !important;
+    }
+    .st-key-settings_topbar button {
+        min-height: 2rem !important;
+        height: 2rem !important;
+        padding: 0 0.55rem !important;
+        line-height: 1 !important;
+    }
+    .st-key-settings_nav,
+    .st-key-settings_body {
+        height: calc(100vh - 5.5rem) !important;
+        max-height: calc(100vh - 5.5rem) !important;
+    }
+    .stVerticalBlock.st-key-settings_nav {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
+    .st-key-settings_nav [data-testid="stHorizontalBlock"],
+    .st-key-settings_nav [data-testid="stColumn"] {
+        height: auto !important;
+        overflow: visible !important;
+    }
+    .st-key-library_head [data-testid="stFileUploader"] {
+        margin: 0 !important;
+    }
+    .st-key-library_head [data-testid="stFileUploaderDropzone"] {
+        min-height: 0 !important;
+        padding: 0 !important;
+        background: transparent !important;
+        border: none !important;
+    }
+    .st-key-library_head [data-testid="stFileUploaderDropzoneInstructions"] {
+        display: none !important;
+    }
+    .st-key-library_head [data-testid="stFileUploaderDropzone"] > span,
+    .st-key-library_head [data-testid="stFileUploaderDropzone"] button {
+        width: auto !important;
+    }
+    .st-key-library_head [data-testid="stFileUploaderDropzone"] button {
+        min-height: 2rem !important;
+        height: 2rem !important;
+        padding: 0 0.55rem !important;
+        font-size: 0.875rem !important;
+        line-height: 1 !important;
+    }
+    .st-key-library_head .st-key-library_actions [data-testid="stBaseButton-primary"] {
+        min-height: 2rem !important;
+        height: 2rem !important;
+        padding: 0 0.55rem !important;
+        font-size: 0.875rem !important;
+        line-height: 1 !important;
+    }
+    .st-key-library_actions [data-testid="stHorizontalBlock"] {
+        gap: 0.35rem !important;
+        justify-content: flex-end !important;
+        flex-wrap: nowrap !important;
+        width: auto !important;
+    }
+    .st-key-library_actions [data-testid="stColumn"] {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 0 !important;
+    }
+    .st-key-library_head > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        margin-left: auto !important;
+    }
+    .stVerticalBlock.st-key-settings_body {
+        height: 100% !important;
+        min-height: 0 !important;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        padding-right: 0.4rem;
+    }
+    .st-key-library_head [data-testid="stHorizontalBlock"] {
+        height: auto !important;
+        align-items: center !important;
+        flex-wrap: nowrap !important;
+    }
+    .st-key-library_head [data-testid="stColumn"] {
+        height: auto !important;
+        overflow: visible !important;
+        min-width: 0 !important;
+        width: auto !important;
+        max-width: none !important;
+        flex: 1 1 0 !important;
+    }
+    .st-key-library_head h4 {
+        white-space: nowrap !important;
+        margin: 0 !important;
+        line-height: 2rem !important;
     }
     /* 真正滚动的是外层，里面的历史和消息按内容高度排，避免再套一层滚不动的盒子 */
     .stVerticalBlock.st-key-history,
@@ -84,20 +234,38 @@ st.markdown(
     .st-key-messages [data-testid="stHtml"] {
         display: none;
     }
-    .st-key-messages .st-key-rag_progress [data-testid="stHtml"] {
+    .st-key-messages .st-key-rag_progress [data-testid="stHtml"],
+    .st-key-messages [class*="st-key-prog_"] [data-testid="stHtml"],
+    .st-key-messages [data-testid="stHtml"]:has(.rp-panel),
+    .st-key-messages [data-testid="stHtml"]:has(.rp-fold) {
+        display: block !important;
+        width: 100%;
+    }
+    /* 错误卡片同样要放行，key 带序号（error_card_0、error_card_1…） */
+    .st-key-messages [class*="st-key-error_card_"] [data-testid="stHtml"] {
         display: block !important;
         width: 100%;
     }
     .st-key-messages .st-key-rag_progress {
         min-width: min(100%, 42rem);
     }
-    /* 聊天气泡：用户靠右，回答靠左，宽度随内容收拢 */
+    /* 失败那一轮的气泡要够宽，卡片才不会被 fit-content 挤成一条 */
+    .st-key-messages [data-testid="stChatMessage"]:has([class*="st-key-error_card_"]) {
+        width: min(92%, 46rem);
+        max-width: min(92%, 46rem);
+    }
+    /* 用户是右侧胶囊，助手是通栏卡片，和参考图同一列宽 */
     .st-key-messages [data-testid="stChatMessage"] {
-        width: fit-content;
-        max-width: 75%;
+        width: min(100%, 46rem);
+        max-width: min(100%, 46rem);
         background: transparent;
-        gap: 0.45rem;
-        padding: 0.2rem 0.15rem;
+        gap: 0.55rem;
+        padding: 0.15rem 0.1rem;
+        /* Streamlit 默认会给消息负边距，后一条会盖住前一条的蓝气泡 */
+        margin-top: 0.4rem !important;
+        margin-bottom: 0.9rem !important;
+        position: relative;
+        z-index: 1;
     }
     .st-key-messages [data-testid="stChatMessageContent"] {
         background: transparent !important;
@@ -116,36 +284,205 @@ st.markdown(
     .st-key-messages [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
         margin-left: auto;
         flex-direction: row-reverse;
+        width: fit-content;
+        max-width: min(86%, 40rem);
+    }
+    .st-key-messages [data-testid="stChatMessageAvatarUser"] {
+        background: #f43f5e !important;
+        border-radius: 999px;
     }
     .st-key-messages [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stMarkdownContainer"] {
-        background: light-dark(#1d4ed8, #3b82f6);
+        background: #3b82f6;
         color: #f8fafc;
-        border-bottom-right-radius: 0.28rem;
+        border: 0;
+        border-radius: 999px;
+        box-shadow: none;
+        padding: 0.62rem 1.15rem;
     }
     .st-key-messages [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) {
         margin-right: auto;
     }
-    .st-key-messages [data-testid="stChatMessage"]:has(.st-key-rag_progress) {
-        width: min(92%, 46rem);
-        max-width: min(92%, 46rem);
+    /* 机器人头像保留，压成和气泡同高的小圆 */
+    .st-key-messages [data-testid="stChatMessageAvatarAssistant"] {
+        background: light-dark(#f1f5f9, rgba(59, 130, 246, 0.18)) !important;
+        border: 1px solid light-dark(#e2e8f0, rgba(255, 255, 255, 0.12));
+        border-radius: 999px;
+        width: 2rem;
+        height: 2rem;
+        min-width: 2rem;
+        color: light-dark(#0f172a, #93c5fd) !important;
+    }
+    .st-key-messages [data-testid="stChatMessageAvatarAssistant"] svg,
+    .st-key-messages [data-testid="stChatMessageAvatarAssistant"] span {
+        font-size: 1.05rem !important;
+    }
+    /* 同一张卡片里，正文和参考资料用一条线隔开 */
+    .kb-cite {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.35rem;
+        margin-top: 1.15rem;
+        padding-top: 0.95rem;
+        border-top: 1px solid light-dark(#e7e5e4, rgba(255, 255, 255, 0.14));
+        font-size: 0.78rem;
+        color: light-dark(#64748b, #a8a29e);
+        line-height: 1.45;
+    }
+    .kb-cite-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
+        color: light-dark(#64748b, #94a3b8);
+    }
+    .kb-cite-label svg {
+        flex-shrink: 0;
+        opacity: 0.9;
+    }
+    .kb-cite-files {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.3rem 0.65rem;
+    }
+    .kb-cite-file {
+        color: light-dark(#334155, #cbd5e1);
+    }
+    /* 只有来源、没有正文时，不再画那条横线 */
+    .kb-cite-solo {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: 0;
     }
     .st-key-messages [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) [data-testid="stMarkdownContainer"] {
-        background: light-dark(#ffffff, #1c1f26);
+        background: transparent !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        line-height: 1.7;
+    }
+    .st-key-messages [class*="st-key-answer_"] {
+        width: 100%;
+        background: light-dark(#ffffff, #1c1c20);
         color: light-dark(#1c1917, #f5f5f4);
-        border: 1px solid light-dark(#e7e5e4, #2e333d);
-        border-bottom-left-radius: 0.28rem;
+        border: 1px solid light-dark(#e7e5e4, rgba(255, 255, 255, 0.1));
+        border-radius: 0.9rem;
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+        padding: 0.75rem 1.2rem 1.25rem;
+        gap: 0 !important;
+    }
+    /* Streamlit 给每个块加了负外边距，会把横线上方和气泡底部的空隙吃掉 */
+    .st-key-messages [class*="st-key-answer_"] [data-testid="stElementContainer"],
+    .st-key-messages [class*="st-key-answer_"] [data-testid="stMarkdown"],
+    .st-key-messages [class*="st-key-answer_"] [data-testid="stMarkdownContainer"] {
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+    }
+    .st-key-messages [class*="st-key-answer_"] p {
+        margin: 0 0 0.7rem;
+    }
+    .st-key-messages [class*="st-key-answer_"] p:last-child {
+        margin-bottom: 0;
+    }
+    /* 左栏固定宽度，宽屏上不再按比例拉宽、留白过多；右栏吃掉剩余宽度 */
+    [data-testid="stHorizontalBlock"]:has(.st-key-left_pane) > [data-testid="stColumn"]:first-child {
+        flex: 0 0 16.5rem !important;
+        width: 16.5rem !important;
+        min-width: 16.5rem !important;
+        max-width: 16.5rem !important;
+    }
+    /* min-width 默认是 auto，内容会把右栏撑到换行，必须清零 */
+    [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:has(.st-key-chat_pane) {
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
+        width: auto !important;
+        max-width: none !important;
     }
     /* 左栏和对话区拉开，历史按钮文字靠左 */
     .st-key-left_pane {
-        border-right: 1px solid light-dark(#e7e5e4, #2e333d);
-        padding-right: 0.85rem;
+        border-right: 1px solid light-dark(#e7e5e4, rgba(255, 255, 255, 0.12));
+        padding-right: 0.95rem;
+        background: light-dark(transparent, rgba(15, 14, 13, 0.45));
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
     }
     .st-key-chat_pane {
-        padding-left: 0.35rem;
+        padding-left: 1.35rem;
+        padding-right: 0.85rem;
     }
     .st-key-history [data-testid="stButton"] button {
-        justify-content: flex-start;
-        text-align: left;
+        justify-content: center;
+        text-align: center;
+        border-radius: 0.7rem !important;
+        min-height: 2.45rem;
+        border: 1px solid light-dark(#e7e5e4, rgba(255, 255, 255, 0.06)) !important;
+        background: light-dark(#ffffff, #1c1c20) !important;
+        color: light-dark(#1c1917, #e7e5e4) !important;
+        margin-bottom: 0.2rem;
+        box-shadow: none;
+    }
+    .st-key-history [data-testid="stButton"] button:hover {
+        background: light-dark(#f5f5f4, #26262c) !important;
+    }
+    .st-key-history [data-testid="stButton"] button[kind="primary"] {
+        background: #3b82f6 !important;
+        color: #f8fafc !important;
+        border-color: transparent !important;
+        box-shadow: none;
+    }
+    .st-key-left_pane [data-testid="stButton"] button[kind="secondary"] {
+        border-radius: 0.65rem !important;
+        background: light-dark(#ffffff, rgba(255, 255, 255, 0.05)) !important;
+        border: 1px solid light-dark(#e7e5e4, rgba(255, 255, 255, 0.15)) !important;
+        color: light-dark(#1c1917, #f5f5f4) !important;
+    }
+    .st-key-left_pane [data-testid="stButton"] button[kind="secondary"]:hover {
+        background: light-dark(#f5f5f4, rgba(255, 255, 255, 0.1)) !important;
+    }
+    .st-key-upload [data-testid="stButton"] button[kind="primary"] {
+        border-radius: 0.65rem !important;
+        background: #3b82f6 !important;
+        color: #fff !important;
+        border: 0 !important;
+        min-height: 2.55rem;
+        box-shadow: 0 8px 18px rgba(59, 130, 246, 0.28);
+    }
+    .st-key-upload [data-testid="stButton"] button[kind="primary"]:hover {
+        opacity: 0.9;
+    }
+    /* 输入框上方的文献查询开关：一行高，左对齐，不画成带边框的表单块 */
+    .st-key-rag_switch {
+        min-height: 0 !important;
+        height: auto !important;
+        margin: 0 0.15rem 0.15rem;
+        padding: 0;
+        overflow: visible;
+    }
+    .st-key-rag_switch [data-testid="stElementContainer"] {
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    .st-key-rag_switch [data-testid="stCheckbox"] {
+        min-height: 1.55rem;
+        padding: 0 !important;
+        background: transparent !important;
+        border: 0 !important;
+        box-shadow: none !important;
+    }
+    .st-key-rag_switch [data-testid="stCheckbox"] p {
+        font-size: 0.78rem !important;
+        line-height: 1.2;
+        color: light-dark(#78716c, #a8a29e) !important;
+        margin: 0;
+    }
+    [data-testid="stChatInput"] {
+        background: light-dark(#ffffff, #1a1a1e) !important;
+        border: 1px solid light-dark(#e7e5e4, rgba(255, 255, 255, 0.08)) !important;
+        border-radius: 0.85rem !important;
+    }
+    [data-testid="stChatInputSubmitButton"] {
+        background: #3b82f6 !important;
+        color: #fff !important;
+        border-radius: 0.65rem !important;
     }
     /* 删除按钮和注入脚本只给右键菜单用，不占历史列表的位置 */
     .st-key-history [class*="st-key-del-"],
@@ -157,10 +494,11 @@ st.markdown(
         z-index: 100000;
         min-width: 6.5rem;
         padding: 0.25rem;
-        border-radius: 0.55rem;
-        background: light-dark(#ffffff, #1c1f26);
-        border: 1px solid light-dark(#e7e5e4, #2e333d);
-        box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+        border-radius: 0.65rem;
+        background: light-dark(#ffffff, rgba(20, 20, 24, 0.88));
+        border: 1px solid light-dark(#e7e5e4, rgba(255, 255, 255, 0.15));
+        backdrop-filter: blur(16px);
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
     }
     #hist-menu button {
         width: 100%;
@@ -179,25 +517,49 @@ st.markdown(
         padding: 0.35rem 0.2rem 0.8rem;
     }
     .st-key-upload {
-        gap: 0.25rem !important;
-        padding: 0.45rem 0.6rem 0.35rem !important;
+        gap: 0.85rem !important;
+        padding: 0.95rem !important;
+        margin-top: 0.35rem;
+        background: light-dark(#ffffff, rgba(20, 20, 24, 0.7));
+        border: 1px solid light-dark(#e7e5e4, rgba(255, 255, 255, 0.15));
+        border-top-color: light-dark(#e7e5e4, rgba(255, 255, 255, 0.28));
+        border-radius: 0.8rem;
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
     }
-    /* 去掉拖拽大框，只留上传按钮 */
+    /* 去掉拖拽大框，只留上传按钮，并拉满整宽和入库按钮对齐 */
     .st-key-upload [data-testid="stFileUploaderDropzone"] {
         min-height: 0 !important;
         padding: 0 !important;
         background: transparent !important;
         border: none !important;
     }
+    .st-key-upload [data-testid="stFileUploaderDropzone"] > span,
+    .st-key-upload [data-testid="stFileUploaderDropzone"] button {
+        width: 100%;
+    }
     .st-key-upload [data-testid="stFileUploaderDropzoneInstructions"] {
         display: none !important;
     }
-    /* 上传区里的分栏会继承上面的视口高度，这里改回按内容撑开 */
-    .st-key-upload [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
-    .st-key-upload [data-testid="stLayoutWrapper"],
-    .st-key-upload [data-testid="stHorizontalBlock"] {
-        height: auto !important;
-        min-height: 0 !important;
+    /* 已入库列表去掉内层边框，展开头收紧成一行，悬浮加一点底色 */
+    .st-key-upload [data-testid="stExpander"] {
+        border: none !important;
+        background: transparent !important;
+    }
+    .st-key-upload [data-testid="stExpander"] summary {
+        min-height: 2.4rem;
+        padding: 0 0.5rem;
+        border-radius: 0.5rem;
+        align-items: center;
+    }
+    .st-key-upload [data-testid="stExpander"] summary:hover {
+        background: light-dark(#f5f5f4, rgba(255, 255, 255, 0.08));
+    }
+    /* 展开的清单限高内部滚动，长列表不会把左栏撑破 */
+    .st-key-upload [data-testid="stExpanderDetails"] {
+        max-height: min(17rem, 40vh);
+        overflow-y: auto;
     }
     </style>
     """,
@@ -205,7 +567,7 @@ st.markdown(
 )
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
 def get_rag_service():
     """创建并缓存问答服务，整个进程只初始化一次。
 
@@ -443,7 +805,7 @@ def _load_conversations():
         # 新更新的在前，左侧列表按这个顺序直接画
         rows = conn.execute(
             """
-            SELECT id, title, messages
+            SELECT id, title, messages, updated_time
             FROM conversations
             ORDER BY updated_time DESC
             """
@@ -461,6 +823,8 @@ def _load_conversations():
                 "title": row["title"],
                 # 库存的是 JSON 字符串，界面要的是消息列表
                 "messages": json.loads(row["messages"]),
+                # 保留日期，左侧历史按天分组要用。格式 "2026-12-15 15:04:05"。
+                "updated_time": row["updated_time"],
             }
         )
     # 还没记过选中项时 current 是 None
@@ -577,19 +941,155 @@ def _promote(conv):
     conversations.insert(0, conv)
 
 
+def _history_groups(conversations):
+    """按 updated_time 分组：今天、昨天、七天内（2～7 天前）、更早。
+
+    _load_conversations 已按更新从新到旧排列，组内不用再排。
+    updated_time 格式是 "%Y-%m-%d %H:%M:%S"，取日期与当天算相差天数。
+
+    返回:
+        list[tuple[str, list[dict]]]: [(分组标题, 对话列表), ...]，空组不出现。
+    """
+    today = datetime.now().date()
+    groups = {"今天": [], "昨天": [], "七天内": [], "更早": []}
+    for conv in conversations:
+        day_str = (conv.get("updated_time") or "")[:10]
+        try:
+            conv_day = datetime.strptime(day_str, "%Y-%m-%d").date()
+        except ValueError:
+            groups["更早"].append(conv)
+            continue
+        delta = (today - conv_day).days
+        if delta == 0:
+            groups["今天"].append(conv)
+        elif delta == 1:
+            groups["昨天"].append(conv)
+        elif delta <= 7:
+            groups["七天内"].append(conv)
+        else:
+            groups["更早"].append(conv)
+    return [(name, items) for name, items in groups.items() if items]
+
+
+CITE_PREFIX = "参考资料："
+
+
+def _split_citation(content):
+    """把回答拆成 (正文, 参考资料列表)。
+
+    rag 侧把来源拼在末尾，格式是「正文\\n参考资料：a.pdf、b.pdf」。
+    这里按最后一个「参考资料：」切开，正文照常渲染，来源单独成一行。
+    没带来源时返回 (原文, [])。
+    """
+    text = content or ""
+    index = text.rfind("\n" + CITE_PREFIX)
+    if index < 0:
+        return text, []
+    body = text[:index].rstrip()
+    cited = text[index + 1 + len(CITE_PREFIX):].strip()
+    files = [name.strip() for name in cited.split("、") if name.strip()]
+    return body, files
+
+
+def _progress_record(state):
+    """留下能重画进度面板的字段。回答结束后默认折叠，点开再看过程。"""
+    if not state or not state.get("logs"):
+        return None
+    return {
+        "macro_step": int(state.get("macro_step") or 3),
+        "progress_pct": int(state.get("progress_pct") or 100),
+        "done": True,
+        "failed": bool(state.get("failed")),
+        "logs": state.get("logs") or [],
+        "total_sec": state.get("total_sec"),
+    }
+
+
+def _render_answer(content, key="answer_bubble", progress=None, boxed=True):
+    """助手回答一律画成同一张卡片。
+
+    没有参考资料时只画正文，不出现横线和「参考资料」行。
+    有一份或多份时，横线下面每个文件名各占一个标签，放不下就换行，
+    不会把多个文件名粘成一串从中间断开。
+    只有来源、没有正文时不画横线。
+    boxed 为假时不再套一层容器，调用方已经打开了带边框的卡片。
+    """
+    body, files = _split_citation(content)
+    if not body and not files and not progress:
+        return
+
+    def draw():
+        if progress:
+            # 进度放在正文上面，默认折叠，点开再看过程
+            # 回答已经结束，进度收成一行，点开才展开，不再整块消失
+            with st.container(key=f"prog_{key}"):
+                slot = st.empty()
+                slot.html(
+                    build_rag_progress_html(progress, collapsed=True),
+                    unsafe_allow_javascript=True,
+                )
+        if body:
+            st.markdown(body)
+        if not files:
+            return
+        icon = (
+            '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" '
+            'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            'stroke-linejoin="round" aria-hidden="true">'
+            '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
+            '<path d="M14 2v6h6"/></svg>'
+        )
+        chips = "".join(
+            f'<span class="kb-cite-file">{html.escape(name)}</span>' for name in files
+        )
+        solo = "" if body else " kb-cite-solo"
+        st.markdown(
+            f'<div class="kb-cite{solo}">'
+            f'<span class="kb-cite-label">{icon}参考资料：</span>'
+            f'<span class="kb-cite-files">{chips}</span></div>',
+            unsafe_allow_html=True,
+        )
+
+    if boxed:
+        with st.container(key=key):
+            draw()
+    else:
+        draw()
+
+
 def _render_messages(messages):
     """把一段对话里已经有的消息画成聊天气泡。
 
     role 为 user 或 assistant，对应 Streamlit 左右两种气泡。
     内容按 Markdown 显示。这里不发请求，只回放内存或数据库里存好的文本。
+    failed 为真时不是普通回答，而是存下来的错误记录，画成错误卡片。
 
     参数:
         messages: [{"role": "user"|"assistant", "content": str}, ...]。
     """
-    for message in messages:
+    for index, message in enumerate(messages):
         # role 为 user 或 assistant，决定气泡在右还是在左
         with st.chat_message(message["role"]):
-            st.markdown(message["content"])
+            if message.get("failed"):
+                # 这一轮报错了，画成卡片比塞进 Markdown 更好读。
+                # 必须用 st.empty().html()，不能用 st.html()：后者不应用页面级 CSS，
+                # 卡片会退化成裸文本（边框、折叠都丢）。进度面板也是同一个原因用的 .html()。
+                # 容器 key 带序号，一段对话里出现多个失败轮次才不会撞键。
+                with st.container(key=f"error_card_{index}"):
+                    card = st.empty()
+                    card.html(
+                        build_error_card_from_record(message),
+                        unsafe_allow_javascript=True,
+                    )
+            elif message["role"] == "assistant":
+                # 有来源就在卡片里用横线隔开；没有来源只留正文卡片
+                _render_answer(
+                    message["content"],
+                    key=f"answer_{index}",
+                    progress=message.get("progress"),
+                )
+            else:
+                st.markdown(message["content"])
 
 
 def _install_history_menu():
@@ -703,131 +1203,358 @@ def _pin_chat_to_bottom():
 
 
 # 每次重跑先保证内存里有对话列表；已有则不会重新读库
+def _mask_secret(value):
+    """密钥只露出头尾，中间用星号盖住。空值表示还没配置。"""
+    text = (value or "").strip()
+    if not text:
+        return ""
+    if len(text) <= 8:
+        return text[:1] + "****" + text[-1:]
+    return text[:4] + "****" + text[-4:]
+
+
+def _show_settings():
+    """设置单独一页：左边选栏目，右边只显示这一栏的内容。"""
+    section = st.session_state.setdefault("settings_section", "library")
+    with st.container(key="settings_topbar"):
+        if st.button("←", key="settings-back", help="返回对话"):
+            st.session_state.page = "chat"
+            st.rerun()
+    with st.container(key="settings_page"):
+        nav, body = st.columns([1, 3], gap="medium")
+        with nav:
+            with st.container(key="settings_nav"):
+                st.markdown("### 设置")
+                # 三个栏目。当前栏目用主色，点一下只换右边。
+                for key, label in (
+                    ("library", "文献库"),
+                    ("params", "参数"),
+                    ("keys", "密钥"),
+                ):
+                    if st.button(
+                        label,
+                        key=f"settings-tab-{key}",
+                        width="stretch",
+                        type="primary" if section == key else "secondary",
+                    ):
+                        st.session_state.settings_section = key
+                        st.rerun()
+        with body:
+            with st.container(key="settings_body"):
+                if section == "library":
+                    _show_library_settings()
+                elif section == "params":
+                    _show_param_settings()
+                else:
+                    _show_key_settings()
+
+
+def _show_library_settings():
+    """文献库：标题在左，上传和解析收成同一行的两个按钮。"""
+    with st.container(key="library_head"):
+        title_col, actions_col = st.columns([2, 1], gap="small")
+        with title_col:
+            st.markdown("#### 文献库")
+        with actions_col:
+            with st.container(key="library_actions"):
+                upload_col, parse_col = st.columns(2, gap="small")
+                with upload_col:
+                    uploaded_files = st.file_uploader(
+                        "上传文件",
+                        type=["txt", "pdf", "docx"],
+                        accept_multiple_files=True,
+                        label_visibility="collapsed",
+                    )
+                with parse_col:
+                    parse_clicked = st.button(
+                        "解析并入库",
+                        type="primary",
+                        icon=":material/database_upload:",
+                    )
+    if parse_clicked:
+        if not uploaded_files:
+            st.warning("请先选择 txt、pdf 或 docx 文件")
+        else:
+            knowledge_service = get_knowledge_service()
+            for uploaded_file in uploaded_files:
+                with st.spinner(f"正在解析 {uploaded_file.name}"):
+                    try:
+                        file_name, result = save_and_index(
+                            uploaded_file, knowledge_service
+                        )
+                    except UnicodeDecodeError:
+                        st.error(f"{uploaded_file.name} 不是 UTF-8 文本，没有入库")
+                        continue
+                    except OSError as exc:
+                        st.error(f"{uploaded_file.name} 保存失败：{exc}")
+                        continue
+                    except Exception as exc:
+                        st.error(f"{uploaded_file.name} 解析失败：{exc}")
+                        continue
+                if result == "[已存在]":
+                    st.info(f"{file_name}：内容没变，沿用已有索引")
+                else:
+                    st.success(f"{file_name}：{result}")
+            st.rerun()
+
+    st.markdown("##### 已入库")
+    documents = list_documents()
+    if not documents:
+        st.caption("还没有资料")
+        return
+    for doc in documents:
+        with st.expander(
+            f"{doc['source']} · {doc['chunk_count']} 段",
+            icon=":material/description:",
+        ):
+            st.caption(f"入库时间：{doc['create_time']}")
+            if st.button(
+                "删除这份资料",
+                key=f"del-doc-{doc['source']}",
+                type="secondary",
+            ):
+                conn = sqlite3.connect(sqlite_path)
+                try:
+                    conn.execute(
+                        "DELETE FROM documents WHERE source = ?",
+                        (doc["source"],),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+                st.success(f"已删除 {doc['source']}")
+                st.rerun()
+
+
+def _show_param_settings():
+    """参数：四个检索相关数值，和保存按钮放在同一屏。"""
+    st.markdown("#### 参数")
+    st.caption("这些值目前写在 config_data.py 里，保存按钮还不能写回文件。")
+    retrieve_k = st.number_input(
+        "召回段数 retrieve_k",
+        min_value=1,
+        max_value=20,
+        value=10,
+        help="向量检索先召回多少段，再交给重排。",
+    )
+    rerank_k = st.number_input(
+        "重排保留 rerank_k",
+        min_value=1,
+        max_value=10,
+        value=3,
+        help="重排后留几段给模型当证据。",
+    )
+    rerank_score_min = st.number_input(
+        "重排阈值 rerank_score_min",
+        min_value=0.0,
+        max_value=1.0,
+        value=0.35,
+        step=0.05,
+        format="%.2f",
+        help="低于这个分数的片段会被刷掉。",
+    )
+    chunk_size = st.number_input(
+        "切块长度 chunk_size",
+        min_value=100,
+        max_value=1000,
+        value=300,
+        step=50,
+        help="正文的切块字数。改动会清空旧向量并重建索引。",
+    )
+    if st.button("保存修改", type="primary"):
+        st.warning(
+            f"还不能写入配置。当前填写的是 retrieve_k={retrieve_k}，"
+            f"rerank_k={rerank_k}，rerank_score_min={rerank_score_min}，"
+            f"chunk_size={chunk_size}。"
+        )
+
+
+def _show_key_settings():
+    """密钥页。已配置的只显示头尾，中间打码，页面上看不到完整密钥。"""
+    from config_data import qianfan_api_key, siliconflow_api_key
+
+    st.markdown("#### 密钥")
+    st.caption("中间几位已打码。完整密钥仍只放在 .env 里，这里不能改。")
+    rows = (
+        ("硅基流动", "SILICONFLOW_API_KEY", siliconflow_api_key, "对话、嵌入和重排都用它。"),
+        ("千帆", "QIANFAN_ACCESS_TOKEN", qianfan_api_key, "没配的话，判断要联网之后也查不了网页。"),
+    )
+    for name, env_name, value, note in rows:
+        masked = _mask_secret(value)
+        st.markdown(f"**{name}** `{env_name}`")
+        if masked:
+            st.code(masked, language=None)
+            st.caption("已配置。" + note)
+        else:
+            st.code("未配置", language=None)
+            st.caption(note)
+
+
+if st.session_state.get('page') == 'settings':
+    # 离开对话页。不再画左栏和聊天，整屏只剩设置。
+    _show_settings()
+    st.stop()
+
 _ensure_state()
 
-# 左窄右宽：历史和上传在左，当前对话在右
-left, right = st.columns([1, 2.6], gap="medium")
+# 左栏只有对话：新对话、按天分组的历史、底部设置。
+# 上传、解析、已入库、检索参数都放进设置页，和聊天界面分开。
+left, right = st.columns([1, 2.6], gap="small")
 
 with left:
     with st.container(key="left_pane"):
         if st.button("新对话", width="stretch"):
             _start_new()
-        st.caption("历史对话")
+            st.session_state.page = "chat"
         with st.container(key="history"):
-            for conv in list(st.session_state.conversations):
-                selected = conv["id"] == st.session_state.current_id
-                if st.button(
-                    conv["title"],
-                    key=f"conv-{conv['id']}",
-                    width="stretch",
-                    # 当前这段用主色，其余用次要按钮
-                    type="primary" if selected else "secondary",
-                ):
-                    st.session_state.current_id = conv["id"]
-                    # 选中项写入库，刷新后还停在这一段
-                    _save_current_id(conv["id"])
-                if st.button("删除", key=f"del-{conv['id']}"):
-                    _delete_conversation(conv["id"])
-                    st.rerun()
-        with st.container(key="upload", border=True):
-            file_col, action_col = st.columns([1, 1], gap="small", vertical_alignment="center")
-            with file_col:
-                uploaded_files = st.file_uploader(
-                    "上传 txt、pdf 或 docx",
-                    type=["txt", "pdf", "docx"],
-                    accept_multiple_files=True,
-                    # 标签收起，上传区只留一个按钮，避免左下角被拖拽框撑高
-                    label_visibility="collapsed",
-                )
-            with action_col:
-                index_clicked = st.button("解析并入库", width="stretch")
-            if index_clicked:
-                if not uploaded_files:
-                    st.warning("请先选择 txt、pdf 或 docx 文件")
-                else:
-                    # 重排序和向量模型只在真正入库时加载
-                    knowledge_service = get_knowledge_service()
-                    for uploaded_file in uploaded_files:
-                        with st.spinner(f"正在解析 {uploaded_file.name}"):
-                            try:
-                                file_name, result = save_and_index(
-                                    uploaded_file, knowledge_service
-                                )
-                            except UnicodeDecodeError:
-                                # 解码失败的文件不入库，继续处理下一个
-                                st.error(f"{uploaded_file.name} 不是 UTF-8 文本，没有入库")
-                                continue
-                            except OSError as exc:
-                                st.error(f"{uploaded_file.name} 保存失败：{exc}")
-                                continue
-                            except Exception as exc:
-                                st.error(f"{uploaded_file.name} 解析失败：{exc}")
-                                continue
-                        if result == "[已存在]":
-                            st.info(f"{file_name}：内容没变，沿用已有索引")
-                        else:
-                            st.success(f"{file_name}：{result}")
-            documents = list_documents()
-            with st.expander(f"已入库（{len(documents)}）"):
-                if not documents:
-                    st.write("还没有资料")
-                else:
-                    for doc in documents:
-                        st.write(f"{doc['source']} · {doc['chunk_count']} 段")
-                        st.caption(doc["create_time"])
+            groups = _history_groups(st.session_state.conversations)
+            for group_name, convs in groups:
+                st.caption(group_name)
+                for conv in convs:
+                    selected = conv["id"] == st.session_state.current_id
+                    if st.button(
+                        conv["title"],
+                        key=f"conv-{conv['id']}",
+                        width="stretch",
+                        # 当前这段用主色，其余用次要按钮
+                        type="primary" if selected else "secondary",
+                    ):
+                        st.session_state.current_id = conv["id"]
+                        # 选中项写入库，刷新后还停在这一段
+                        _save_current_id(conv["id"])
+                        st.session_state.page = "chat"
+                    if st.button("删除", key=f"del-{conv['id']}"):
+                        _delete_conversation(conv["id"])
+                        st.rerun()
+        if st.button("设置", width="stretch", icon=":material/settings:"):
+            st.session_state.page = "settings"
+            st.rerun()
 
 current = _current()
 
 with right:
     with st.container(key="chat_pane"):
         st.markdown("### 知识库助手")
-        st.caption("有资料就按资料回答。浅色和暗色在右上角菜单里切换。")
         # 消息容器先建出来，内容放在下面的 with message_box 里画
         message_box = st.container(key="messages")
-        # 输入框放在消息区后面，样式把它固定在右侧底部
-        prompt = st.chat_input("输入问题，例如：手冲咖啡水温怎么控制？")
+        # 开关在输入框正上方，默认打开。这个页面主要是问已入库文献。
+        # 关掉后不查本地文献，联网仍然可用。状态放在 session_state["use_rag"]，重跑不会丢。
+        with st.container(key="rag_switch"):
+            use_rag = st.toggle(
+                "文献查询",
+                value=True,
+                key="use_rag",
+                help="打开后按已入库文献检索再回答。关闭后不查本地文献，仍可联网；联网没有结果时由模型直接回答。",
+            )
+        # 输入框放在开关后面，样式把它固定在右侧底部
+        prompt = st.chat_input("今天想问点什么 ✨")
         # 每次重跑都注入贴底脚本和历史右键菜单；脚本内部会保证只装一次
         _install_chat_pin()
         _install_history_menu()
 
-with message_box:
-    # 还没消息、这一轮也没输入时，给一句空状态提示
-    if not current["messages"] and not prompt:
-        st.caption("从这里开始提问。")
-    # 先回放已经保存的消息，新的一句画在它们下面
-    _render_messages(current["messages"])
-    if prompt:
-        # 这段对话的第一条用户消息用来当左侧标题
-        if not any(item["role"] == "user" for item in current["messages"]):
-            current["title"] = _title_from(prompt)
-        current["messages"].append({"role": "user", "content": prompt})
-        # 回答还没出来先落库，中途刷新也不会丢掉刚发的问题
-        _save_conversation(current)
-        _save_current_id(current["id"])
-        with st.chat_message("user"):
-            st.markdown(prompt)
-        # 检索要几秒，先打开贴底，生成过程中视口跟着往下走
-        _pin_chat_to_bottom()
-        with st.chat_message("assistant"):
-            with st.container(key="rag_progress"):
-                progress_slot = st.empty()
-            # 只把当前这句交给模型，不附带更早的 messages
-            history = current["messages"][:-1]
+    with message_box:
+        # 还没消息、这一轮也没输入时，给一句空状态提示
+        if not current["messages"] and not prompt:
+            st.caption("从这里开始提问。")
+        # 先回放已经保存的消息，新的一句画在它们下面
+        _render_messages(current["messages"])
+        if prompt:
+            # 这段对话的第一条用户消息用来当左侧标题
+            if not any(item["role"] == "user" for item in current["messages"]):
+                current["title"] = _title_from(prompt)
+            current["messages"].append({"role": "user", "content": prompt})
+            # 回答还没出来先落库，中途刷新也不会丢掉刚发的问题
+            _save_conversation(current)
+            _save_current_id(current["id"])
+            with st.chat_message("user"):
+                st.markdown(prompt)
+            # 检索要几秒，先打开贴底，生成过程中视口跟着往下走
+            _pin_chat_to_bottom()
+            with st.chat_message("assistant"):
+                # 进度和正文放进同一个 answer_ 容器，边框才能包住整条回复
+                with st.container(key="answer_live"):
+                    progress_slot = st.empty()
+                    # 先把进度面板画出来，再去加载模型和检索。
+                    # 否则这几秒里助手气泡是空的，只剩一个头像。
+                    push_progress(
+                        progress_slot,
+                        {
+                            "macro_step": 1,
+                            "progress_pct": 8,
+                            "done": False,
+                            "failed": False,
+                            "logs": [
+                                {
+                                    "title": "正在接收问题...",
+                                    "detail": "准备连接并处理当前问题。",
+                                    "status": "active",
+                                }
+                            ],
+                        },
+                    )
+                    # 只把当前这句交给模型。带 failed 标记的是上一轮的报错卡片，
+                    # 那不是模型的回答，塞进历史会让它接着聊 401。
+                    history = [
+                        m for m in current["messages"][:-1] if not m.get("failed")
+                    ]
+                    # 记下最后一次上报的状态，失败时从里面取出断在哪一步
+                    last_state = {}
 
-            def _on_rag_progress(state):
-                push_progress(progress_slot, state)
+                    def _on_rag_progress(state):
+                        last_state.clear()
+                        last_state.update(state)
+                        push_progress(progress_slot, state)
 
-            answer = get_rag_service().ask(prompt, history, on_progress=_on_rag_progress)
-            progress_slot.empty()
-            st.markdown(answer)
-        current["messages"].append({"role": "assistant", "content": answer})
-        # 刚聊过的这段挪到历史列表最前
-        _promote(current)
-        _save_conversation(current)
-        _save_current_id(current["id"])
-        # rerun 会清掉这一轮的 prompt，用标记让下一次渲染继续贴底
-        st.session_state.pin_chat = True
-        st.rerun()
-    elif st.session_state.pop("pin_chat", False):
-        # 回答已经画进历史气泡后，再贴一次底，然后清掉标记
-        _pin_chat_to_bottom()
+                    # 失败也要收尾：rag 侧会推一份 failed 状态把秒表停掉，
+                    # 这里再把它画成一张错误卡片，而不是让异常抛成整屏堆栈。
+                    try:
+                        # use_rag 来自输入框上方的开关。False 时不查本地文献，联网仍会走。
+                        answer = get_rag_service().ask(
+                            prompt,
+                            history,
+                            on_progress=_on_rag_progress,
+                            use_rag=use_rag,
+                        )
+                    except Exception as exc:
+                        # 找出中断时正在做的那一步，写进错误记录，回放时还能看见断在哪。
+                        # 跳过 rag 自己追加的「本轮中断」汇总行，那条不是真正的步骤。
+                        stage = ""
+                        for entry in reversed(last_state.get("logs") or []):
+                            title = entry.get("title", "")
+                            if entry.get("status") == "failed" and title != "本轮中断":
+                                stage = title
+                                break
+                        # 把失败也写进这段对话。这样下一次 rerun 时错误卡片还在，
+                        # 用户消息也不会因为停在这里被画两遍。
+                        current["messages"].append(
+                            {"role": "assistant", **error_record(exc, stage)}
+                        )
+                        _promote(current)
+                        _save_conversation(current)
+                        _save_current_id(current["id"])
+                        st.session_state.pin_chat = True
+                        st.rerun()
+                    # 不要先清空进度再整页重跑。清空会让面板消失一拍，重跑时正文才出现。
+                    # 进度和正文都留在这张有边框的卡片里。
+                    record = _progress_record(last_state)
+                    if record:
+                        progress_slot.html(
+                            build_rag_progress_html(record, collapsed=True),
+                            unsafe_allow_javascript=True,
+                        )
+                    _render_answer(answer, key="answer_live", boxed=False)
+            current["messages"].append(
+                {
+                    "role": "assistant",
+                    "content": answer,
+                    "progress": record,
+                }
+            )
+            # 刚聊过的这段挪到历史列表最前。不在这里 rerun，避免进度和正文之间闪一下空白。
+            _promote(current)
+            _save_conversation(current)
+            _save_current_id(current["id"])
+            _pin_chat_to_bottom()
+        elif st.session_state.pop("pin_chat", False):
+            # 回答已经画进历史气泡后，再贴一次底，然后清掉标记
+            _pin_chat_to_bottom()
