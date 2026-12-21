@@ -8,6 +8,8 @@
 
 嵌入、对话、视觉和重排序都走硅基流动，密钥放在 `RAG案例/.env` 的 `SILICONFLOW_API_KEY` 里。网页搜索的密钥是同一个文件里的 `QIANFAN_ACCESS_TOKEN`。MinerU 装在 `G:\MinerU`，不装进本案例的 Python 环境。
 
+**前后端分离（本仓库新增）**：`backend/` 为 FastAPI，复用本目录下 `rag.py`、`knowledge.py` 等；`frontend/` 为 Vue 3 + Vite。问答与入库进度走 SSE。`app_file_upload.py` 与 `ui_rag_progress.py` **保留**作 Streamlit 对照，仍可用 `streamlit run app_file_upload.py` 启动。接口说明见 `backend/README.md`，前端说明见 `frontend/README.md`。
+
 ---
 
 ## 一、这一版做了什么
@@ -334,11 +336,26 @@ MinerU 仍在 `G:\MinerU`。没有它时，已经入库的资料可以提问；�
 python knowledge.py
 ```
 
-**启动网页**（可上传、可提问、有历史对话）：
+**启动网页（Streamlit 对照版）**（可上传、可提问、有历史对话）：
 
 ```bash
 streamlit run app_file_upload.py
 ```
+
+**启动前后端分离版**：
+
+```bash
+# 终端 1：API（工作目录 backend）
+cd backend
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# 终端 2：Vue（开发代理 /api → 8000）
+cd frontend
+npm install
+npm run dev
+```
+
+浏览器打开 http://localhost:5173。生产环境可先 `npm run build`，再由静态服务器反代 `/api`。
 
 `data/` 里有 18 份中文 txt，以及 11 份 RAG 论文 PDF。**这一版改过解析和说明之后，旧向量对不上新的 content_list。** 需要重新跑 `python knowledge.py`，或在网页里把 PDF 再传一次。索引为空时提问不会报错，只是检索结果为空，接着尝试网页搜索或模型自身知识。
 

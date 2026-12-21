@@ -2,10 +2,14 @@ __pycache__/
 *.pyc
 .venv/
 chroma_db/
+rag_chroma/
 data/assets/
 *.content_list.json
 models/
 knowledge.db
 .idea/
 .env
+*.log
+node_modules/
+frontend/dist/
 

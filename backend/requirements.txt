@@ -1,0 +1,2 @@
+# 依赖以仓库根目录 requirements.txt 为准；本文件仅作 backend 目录说明占位。
+-r ../requirements.txt

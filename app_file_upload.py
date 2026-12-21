@@ -14,6 +14,7 @@ import html
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timedelta
 
@@ -33,6 +34,127 @@ _base_dir = os.path.dirname(os.path.abspath(__file__))
 data_dir = os.path.join(_base_dir, "data")
 sqlite_path = os.path.join(_base_dir, "knowledge.db")
 os.makedirs(data_dir, exist_ok=True)
+
+# 文献解析在后台线程跑，避免长时间占用 Streamlit 主脚本导致整页无法点击。
+_INGEST_LOCK = threading.Lock()
+_INGEST_JOBS: dict[str, dict] = {}
+
+
+def _ingest_job_view(job_id):
+    with _INGEST_LOCK:
+        job = _INGEST_JOBS.get(job_id)
+        return dict(job) if job else None
+
+
+def _ingest_is_running(job_id=None):
+    job_id = job_id or st.session_state.get("ingest_job_id")
+    if not job_id:
+        return False
+    job = _ingest_job_view(job_id)
+    return bool(job and job.get("running"))
+
+
+def _save_upload_to_data(uploaded_file):
+    file_name = os.path.basename(uploaded_file.name)
+    save_path = os.path.join(data_dir, file_name)
+    with open(save_path, "wb") as f:
+        f.write(uploaded_file.getvalue())
+    return file_name, save_path
+
+
+def _ingest_worker(job_id):
+    from knowledge import KnowledgeBaseService, sync_index
+
+    sync_index()
+    service = KnowledgeBaseService()
+    while True:
+        with _INGEST_LOCK:
+            job = _INGEST_JOBS.get(job_id)
+            if not job or not job["pending"]:
+                break
+            display_name, save_path = job["pending"].pop(0)
+            job["current"] = display_name
+        try:
+            result = service.upload_by_file(save_path)
+            outcome = {"name": display_name, "ok": True, "result": result}
+        except UnicodeDecodeError:
+            outcome = {
+                "name": display_name,
+                "ok": False,
+                "result": "不是 UTF-8 文本，没有入库",
+            }
+        except OSError as exc:
+            outcome = {"name": display_name, "ok": False, "result": f"保存失败：{exc}"}
+        except Exception as exc:
+            outcome = {"name": display_name, "ok": False, "result": f"解析失败：{exc}"}
+        with _INGEST_LOCK:
+            job = _INGEST_JOBS.get(job_id)
+            if job:
+                job["results"].append(outcome)
+    with _INGEST_LOCK:
+        job = _INGEST_JOBS.get(job_id)
+        if job:
+            job["running"] = False
+            job["current"] = None
+
+
+def _start_background_ingest(uploaded_files):
+    job_id = str(uuid.uuid4())
+    pending = []
+    for uploaded_file in uploaded_files:
+        try:
+            pending.append(_save_upload_to_data(uploaded_file))
+        except OSError as exc:
+            st.error(f"{uploaded_file.name} 保存失败：{exc}")
+    if not pending:
+        return
+    with _INGEST_LOCK:
+        _INGEST_JOBS[job_id] = {
+            "running": True,
+            "pending": pending,
+            "total": len(pending),
+            "current": pending[0][0],
+            "results": [],
+        }
+    st.session_state.ingest_job_id = job_id
+    threading.Thread(target=_ingest_worker, args=(job_id,), daemon=True).start()
+    st.rerun()
+
+
+@st.fragment(run_every=timedelta(seconds=1))
+def _ingest_progress_fragment():
+    job_id = st.session_state.get("ingest_job_id")
+    if not job_id:
+        return
+    job = _ingest_job_view(job_id)
+    if not job:
+        st.session_state.pop("ingest_job_id", None)
+        return
+    if job["running"]:
+        total = int(job.get("total") or 0)
+        done = len(job["results"])
+        current = job.get("current") or ""
+        st.info(f"后台解析中 ({done}/{total})：{current}")
+        return
+    for item in job["results"]:
+        name = item["name"]
+        result = item["result"]
+        if not item["ok"]:
+            st.error(f"{name}：{result}")
+        elif result == "[已存在]":
+            st.info(f"{name}：内容没变，沿用已有索引")
+        else:
+            st.success(f"{name}：{result}")
+    with _INGEST_LOCK:
+        _INGEST_JOBS.pop(job_id, None)
+    st.session_state.pop("ingest_job_id", None)
+    st.rerun()
+
+
+def _render_ingest_progress():
+    if st.session_state.get("ingest_job_id"):
+        _ingest_progress_fragment()
+
 
 # 页面本身不滚动：左右两栏撑满视口，滚动只发生在历史列表和消息区
 st.markdown(
@@ -1215,6 +1337,7 @@ def _mask_secret(value):
 
 def _show_settings():
     """设置单独一页：左边选栏目，右边只显示这一栏的内容。"""
+    _render_ingest_progress()
     section = st.session_state.setdefault("settings_section", "library")
     with st.container(key="settings_topbar"):
         if st.button("←", key="settings-back", help="返回对话"):
@@ -1270,32 +1393,15 @@ def _show_library_settings():
                         "解析并入库",
                         type="primary",
                         icon=":material/database_upload:",
+                        disabled=_ingest_is_running(),
                     )
     if parse_clicked:
         if not uploaded_files:
             st.warning("请先选择 txt、pdf 或 docx 文件")
+        elif _ingest_is_running():
+            st.warning("已有文献正在后台解析，请稍候再提交新任务")
         else:
-            knowledge_service = get_knowledge_service()
-            for uploaded_file in uploaded_files:
-                with st.spinner(f"正在解析 {uploaded_file.name}"):
-                    try:
-                        file_name, result = save_and_index(
-                            uploaded_file, knowledge_service
-                        )
-                    except UnicodeDecodeError:
-                        st.error(f"{uploaded_file.name} 不是 UTF-8 文本，没有入库")
-                        continue
-                    except OSError as exc:
-                        st.error(f"{uploaded_file.name} 保存失败：{exc}")
-                        continue
-                    except Exception as exc:
-                        st.error(f"{uploaded_file.name} 解析失败：{exc}")
-                        continue
-                if result == "[已存在]":
-                    st.info(f"{file_name}：内容没变，沿用已有索引")
-                else:
-                    st.success(f"{file_name}：{result}")
-            st.rerun()
+            _start_background_ingest(uploaded_files)
 
     st.markdown("##### 已入库")
     documents = list_documents()
@@ -1396,6 +1502,7 @@ if st.session_state.get('page') == 'settings':
     st.stop()
 
 _ensure_state()
+_render_ingest_progress()
 
 # 左栏只有对话：新对话、按天分组的历史、底部设置。
 # 上传、解析、已入库、检索参数都放进设置页，和聊天界面分开。
