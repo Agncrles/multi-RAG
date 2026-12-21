@@ -184,7 +184,7 @@ onMounted(() => refreshList())
             打开后按已入库文献检索再回答。关闭后不查本地文献，仍可联网。
           </p>
         </div>
-        <form class="input-row input-glass" @submit.prevent="send">
+        <form class="input-row input-glass glass-layer-card" @submit.prevent="send">
           <input
             v-model="input"
             type="text"
@@ -222,9 +222,9 @@ onMounted(() => refreshList())
 .chat-head {
   padding: 0.95rem 1.15rem;
   border-bottom: 1px solid var(--border);
-  background: var(--glass-header-footer);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  background: var(--glass-sheen), var(--glass-header-footer);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 .chat-head h1 {
@@ -242,7 +242,7 @@ onMounted(() => refreshList())
 }
 
 .hint {
-  color: var(--muted);
+  color: var(--hint);
   font-size: 0.85rem;
   padding: 0.5rem 0.25rem;
 }
@@ -250,9 +250,9 @@ onMounted(() => refreshList())
 .chat-foot {
   padding: 0.75rem 1rem 1rem;
   border-top: 1px solid var(--border);
-  background: var(--glass-header-footer);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: var(--glass-sheen), var(--glass-header-footer);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 .foot-controls {
@@ -279,7 +279,7 @@ onMounted(() => refreshList())
 .toggle-hint {
   margin: 0.3rem 0 0;
   font-size: 0.74rem;
-  color: var(--muted);
+  color: var(--hint);
   line-height: 1.45;
   max-width: 36rem;
 }
@@ -293,17 +293,12 @@ onMounted(() => refreshList())
 .input-glass {
   padding: 0.45rem 0.45rem 0.45rem 0.85rem;
   border-radius: var(--radius-panel);
-  background: var(--glass-sheen), var(--glass-layer-card);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
-  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+  transition: var(--transition);
 }
 
 .input-glass:focus-within {
-  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
-  box-shadow: var(--glass-shadow-sm), var(--glass-focus-ring);
+  border-color: var(--border-hover);
+  box-shadow: var(--glass-shadow-hover), var(--glass-focus-ring);
 }
 
 .input-row input {
@@ -319,8 +314,7 @@ onMounted(() => refreshList())
 }
 
 .input-row input::placeholder {
-  color: var(--muted);
-  opacity: 0.75;
+  color: var(--hint);
 }
 
 .send-btn {

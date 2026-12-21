@@ -69,7 +69,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="state" class="rp" :class="{ 'rp-failed': state.failed }">
+  <div v-if="state" class="rp glass-interactive" :class="{ 'rp-failed': state.failed }">
     <details v-if="collapsedDefault && !live" :open="open" class="rp-details" @toggle="open = ($event.target as HTMLDetailsElement).open">
       <summary>检索过程 · {{ elapsed.toFixed(1) }}s</summary>
       <div class="rp-body">
@@ -120,21 +120,20 @@ onUnmounted(() => {
 
 <style scoped>
 .rp {
-  border: 1px solid var(--glass-border-outer);
+  border: 1px solid var(--border);
   border-radius: var(--radius-bubble);
   padding: 0.85rem 1rem;
   margin-bottom: 0.65rem;
-  background: var(--glass-sheen), var(--glass-layer-card);
+  background: var(--glass-sheen), var(--glass-surface-card);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
+  box-shadow: var(--glass-shadow-card);
   font-size: 0.88rem;
   color: var(--text);
 }
 
 .rp-failed {
-  border-color: var(--error-tint-border);
-  background: var(--error-tint-bg);
+  border-color: var(--border-hover);
 }
 
 .rp-head {
@@ -152,8 +151,8 @@ onUnmounted(() => {
 
 .rp-bar {
   height: 5px;
-  background: var(--border);
-  border-radius: 999px;
+  background: var(--progress-track);
+  border-radius: var(--radius-pill);
   overflow: hidden;
   margin-bottom: 0.65rem;
 }
@@ -161,8 +160,8 @@ onUnmounted(() => {
 .rp-fill {
   height: 100%;
   background: var(--progress-fill);
-  transition: width 0.25s ease;
-  border-radius: 999px;
+  transition: width var(--duration) var(--ease-spring);
+  border-radius: var(--radius-pill);
 }
 
 .rp-steps {
@@ -179,14 +178,19 @@ onUnmounted(() => {
   font-size: 0.78rem;
   opacity: 0.55;
   padding: 0.2rem 0.45rem;
-  border-radius: 999px;
-  background: var(--glass-layer-inset);
-  border: 1px solid var(--glass-border-outer);
+  border-radius: var(--radius-pill);
+  background: var(--glass-sheen), var(--glass-surface-chip);
+  border: 1px solid var(--border);
 }
 
 .rp-step.active,
 .rp-step.done {
   opacity: 1;
+}
+
+.rp-step.active {
+  background: var(--glass-sheen), var(--primary-soft);
+  color: var(--primary-text);
 }
 
 .rp-step.failed {
@@ -226,9 +230,9 @@ onUnmounted(() => {
 .rp-badge {
   margin-left: 0.35rem;
   padding: 0.05rem 0.4rem;
-  border-radius: 999px;
-  background: var(--glass-layer-inset);
-  border: 1px solid var(--glass-border-outer);
+  border-radius: var(--radius-pill);
+  background: var(--glass-surface-chip);
+  border: 1px solid var(--border);
   font-size: 0.72rem;
 }
 
