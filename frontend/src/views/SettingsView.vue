@@ -9,8 +9,6 @@ import {
 } from '@/api/documents'
 import { getSse } from '@/api/sse'
 import type { DocumentItem, IngestStatus, KeyStatus, ParamConfig } from '@/types/api'
-import ThemeToggle from '@/components/ThemeToggle.vue'
-
 const router = useRouter()
 const section = ref<'library' | 'params' | 'keys'>('library')
 const docs = ref<DocumentItem[]>([])
@@ -84,7 +82,7 @@ onMounted(() => {
 
 <template>
   <div class="settings-page">
-    <button type="button" class="back" @click="router.push('/')">← 返回对话</button>
+    <button type="button" class="btn back" @click="router.push('/')">← 返回对话</button>
     <div class="settings-grid">
       <nav class="nav glass-panel">
         <h2>设置</h2>
@@ -112,13 +110,11 @@ onMounted(() => {
         >
           密钥
         </button>
-        <div class="nav-divider" aria-hidden="true" />
-        <ThemeToggle />
       </nav>
       <section class="body glass-panel">
         <template v-if="section === 'library'">
           <h3>文献库</h3>
-          <div class="upload-row glass-inset">
+          <div class="upload-row glass-inset glass-layer-card">
             <input
               ref="fileInput"
               type="file"
@@ -144,7 +140,7 @@ onMounted(() => {
           <h4>已入库</h4>
           <p v-if="!docs.length" class="muted">还没有资料</p>
           <ul class="doc-list">
-            <li v-for="d in docs" :key="d.source" class="doc-item">
+            <li v-for="d in docs" :key="d.source" class="doc-item glass-interactive">
               <div class="doc-meta">
                 <strong>{{ d.source }}</strong>
                 <span class="muted"> · {{ d.chunk_count }} 段 · {{ d.create_time }}</span>
@@ -178,7 +174,7 @@ onMounted(() => {
         <template v-else>
           <h3>密钥</h3>
           <p class="muted">完整密钥只在服务端 .env，此处为脱敏状态。</p>
-          <article v-for="k in keys" :key="k.env" class="key-card">
+          <article v-for="k in keys" :key="k.env" class="key-card glass-interactive">
             <h4>{{ k.name }} <code>{{ k.env }}</code></h4>
             <pre>{{ k.configured ? k.masked : '未配置' }}</pre>
             <p class="muted">{{ k.note }}</p>
@@ -199,23 +195,7 @@ onMounted(() => {
 }
 
 .back {
-  border: 1px solid var(--glass-border-outer);
-  background: var(--glass-layer-inset);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  cursor: pointer;
-  font-size: 0.9rem;
-  font-weight: 500;
   margin-bottom: 0.75rem;
-  padding: 0.45rem 0.85rem;
-  border-radius: var(--radius-md);
-  color: var(--text);
-  box-shadow: var(--glass-shadow-sm);
-  transition: background 0.18s ease;
-}
-
-.back:hover {
-  background: var(--glass-layer-card);
 }
 
 .settings-grid {
@@ -239,20 +219,10 @@ onMounted(() => {
 
 .nav-btn.active {
   background: var(--glass-sheen), var(--select-bg);
-  border-color: var(--select-border);
+  border-color: var(--border-hover);
   color: var(--primary-text);
-  box-shadow: var(--glass-shadow-sm), var(--glass-bevel);
+  box-shadow: var(--glass-shadow-chip);
   font-weight: 600;
-}
-
-.nav-divider {
-  height: 1px;
-  margin: 0.35rem 0;
-  background: var(--border);
-}
-
-.nav :deep(.theme-toggle) {
-  margin-bottom: 0;
 }
 
 .body {
@@ -280,12 +250,7 @@ onMounted(() => {
 
 .glass-inset {
   padding: 0.65rem 0.75rem;
-  border-radius: var(--radius-panel);
-  background: var(--glass-layer-card);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
+  border-radius: var(--radius-bubble);
 }
 
 .upload-row input[type='file'] {
@@ -305,10 +270,12 @@ onMounted(() => {
   margin: 0.5rem 0 1rem;
   padding: 0.65rem 0.85rem;
   list-style: none;
-  border-radius: var(--radius-md);
-  background: var(--glass-layer-inset);
-  border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-sm);
+  border-radius: var(--radius-item);
+  background: var(--glass-sheen), var(--glass-surface-chip);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border);
+  box-shadow: var(--glass-shadow-chip);
 }
 
 .ingest-log li {
@@ -331,12 +298,12 @@ onMounted(() => {
   align-items: center;
   gap: 0.65rem;
   padding: 0.65rem 0.75rem;
-  border-radius: var(--radius-md);
-  background: var(--glass-layer-inset);
+  border-radius: var(--radius-item);
+  background: var(--glass-sheen), var(--glass-surface-chip);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-sm), var(--glass-bevel);
+  border: 1px solid var(--border);
+  box-shadow: var(--glass-shadow-chip);
 }
 
 .doc-meta {
@@ -349,8 +316,8 @@ onMounted(() => {
 }
 
 .del-doc:hover:not(:disabled) {
-  color: #ef4444;
-  border-color: rgba(248, 113, 113, 0.4);
+  color: var(--error-text);
+  border-color: var(--border-hover);
 }
 
 .params {
@@ -365,10 +332,10 @@ onMounted(() => {
   color: var(--muted);
   margin: 0;
   padding: 0.5rem 0.65rem;
-  border-radius: var(--radius-md);
-  background: var(--glass-layer-inset);
-  border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-sm);
+  border-radius: var(--radius-item);
+  background: var(--glass-sheen), var(--glass-surface-chip);
+  border: 1px solid var(--border);
+  box-shadow: var(--glass-shadow-chip);
 }
 
 .params dd {
@@ -376,21 +343,21 @@ onMounted(() => {
   font-weight: 500;
   word-break: break-word;
   padding: 0.5rem 0.65rem;
-  border-radius: var(--radius-md);
-  background: var(--glass-layer-inset);
-  border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-sm);
+  border-radius: var(--radius-item);
+  background: var(--glass-sheen), var(--glass-surface-chip);
+  border: 1px solid var(--border);
+  box-shadow: var(--glass-shadow-chip);
 }
 
 .key-card {
-  border: 1px solid var(--glass-border-outer);
+  border: 1px solid var(--border);
   border-radius: var(--radius-bubble);
   padding: 0.85rem 0.95rem;
   margin-bottom: 0.65rem;
-  background: var(--glass-layer-card);
+  background: var(--glass-sheen), var(--glass-surface-card);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
+  box-shadow: var(--glass-shadow-card);
 }
 
 .key-card h4 {
@@ -405,11 +372,12 @@ onMounted(() => {
 }
 
 .key-card pre {
-  background: var(--chip);
+  background: var(--glass-sheen), var(--glass-surface-chip);
   padding: 0.55rem 0.65rem;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-item);
   margin: 0.35rem 0;
-  border: 1px solid var(--glass-border-outer);
+  border: 1px solid var(--border);
+  box-shadow: var(--glass-shadow-chip);
   font-size: 0.8rem;
   overflow-x: auto;
 }
@@ -439,11 +407,6 @@ onMounted(() => {
     margin-bottom: 0;
     font-size: 0.8rem;
     padding: 0.45rem 0.35rem;
-  }
-
-  .nav-divider,
-  .nav :deep(.theme-toggle) {
-    grid-column: 1 / -1;
   }
 
   .params {
