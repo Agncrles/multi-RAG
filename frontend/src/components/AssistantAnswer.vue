@@ -13,7 +13,7 @@ const parsed = computed(() => splitCitation(props.content))
 </script>
 
 <template>
-  <div class="answer">
+  <div class="answer glass-interactive">
     <RagProgressPanel
       v-if="progress"
       :state="progress"
@@ -22,7 +22,7 @@ const parsed = computed(() => splitCitation(props.content))
     <div v-if="parsed.body" class="body">{{ parsed.body }}</div>
     <div v-if="parsed.files.length" class="cite" :class="{ solo: !parsed.body }">
       <span class="cite-label">参考资料：</span>
-      <span v-for="f in parsed.files" :key="f" class="cite-file">{{ f }}</span>
+      <span v-for="f in parsed.files" :key="f" class="cite-file glass-interactive">{{ f }}</span>
     </div>
   </div>
 </template>
@@ -31,12 +31,12 @@ const parsed = computed(() => splitCitation(props.content))
 .answer {
   line-height: 1.65;
   padding: 0.85rem 1.05rem;
-  border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble) 0.45rem;
-  background: var(--glass-sheen), var(--glass-layer-card);
+  border-radius: var(--radius-bubble);
+  background: var(--glass-sheen), var(--glass-surface-card);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
+  border: 1px solid var(--border);
+  box-shadow: var(--glass-shadow-card);
   color: var(--text);
   font-size: 0.95rem;
 }
@@ -69,12 +69,12 @@ const parsed = computed(() => splitCitation(props.content))
 
 .cite-file {
   padding: 0.22rem 0.55rem;
-  border-radius: 999px;
-  background: var(--glass-sheen), var(--glass-layer-inset);
+  border-radius: var(--radius-pill);
+  background: var(--glass-sheen), var(--glass-surface-chip);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-sm), var(--glass-bevel);
+  border: 1px solid var(--border);
+  box-shadow: var(--glass-shadow-chip);
   font-size: 0.76rem;
   color: var(--text);
   max-width: 100%;

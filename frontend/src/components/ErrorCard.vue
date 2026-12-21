@@ -9,7 +9,7 @@ defineProps<{
 </script>
 
 <template>
-  <div class="err">
+  <div class="err glass-interactive">
     <div class="err-head">
       <span class="err-icon">!</span>
       <span>{{ title || '这一轮没能完成' }}</span>
@@ -28,13 +28,13 @@ defineProps<{
 
 <style scoped>
 .err {
-  border: 1px solid var(--error-tint-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-bubble);
   padding: 0.95rem 1rem;
-  background: var(--glass-sheen), var(--error-tint-bg);
+  background: var(--glass-sheen), var(--glass-surface-card);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
+  box-shadow: var(--glass-shadow-card);
   font-size: 0.88rem;
   margin-bottom: 0.25rem;
   max-width: 100%;
@@ -51,9 +51,9 @@ defineProps<{
 .err-icon {
   width: 1.3rem;
   height: 1.3rem;
-  border-radius: 999px;
-  background: var(--glass-layer-inset);
-  border: 1px solid var(--error-tint-border);
+  border-radius: var(--radius-pill);
+  background: var(--glass-surface-chip);
+  border: 1px solid var(--border);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -78,9 +78,10 @@ defineProps<{
 .err-raw {
   margin-top: 0.4rem;
   padding: 0.5rem 0.6rem;
-  border-radius: var(--radius-sm);
-  background: var(--chip);
-  border: 1px solid var(--glass-border-outer);
+  border-radius: var(--radius-item);
+  background: var(--glass-sheen), var(--glass-surface-chip);
+  border: 1px solid var(--border);
+  box-shadow: var(--glass-shadow-chip);
   font-family: ui-monospace, monospace;
   font-size: 0.72rem;
   word-break: break-all;

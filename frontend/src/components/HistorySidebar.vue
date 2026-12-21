@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import type { ConversationSummary, HistoryGroup } from '@/types/api'
-import ThemeToggle from './ThemeToggle.vue'
-
 const props = defineProps<{
   conversations: ConversationSummary[]
   groups: HistoryGroup[]
@@ -120,7 +118,7 @@ onUnmounted(() => {
               v-for="id in g.conversation_ids"
               :key="id"
               type="button"
-              class="conv-btn"
+              class="conv-btn glass-interactive"
               :class="{ active: id === currentId }"
               @click="onSelect(id)"
               @contextmenu="onContextMenu($event, id)"
@@ -136,7 +134,6 @@ onUnmounted(() => {
       </template>
     </div>
     <div class="sidebar-foot">
-      <ThemeToggle />
       <button type="button" class="btn block" @click="emit('settings')">
         设置
       </button>
@@ -151,12 +148,12 @@ onUnmounted(() => {
           @contextmenu.prevent="closeMenu"
         />
         <div
-          class="ctx-menu glass-panel"
+          class="ctx-menu glass-layer-card"
           role="menu"
           :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
           @click.stop
         >
-          <button type="button" class="ctx-item" role="menuitem" @click="requestDelete">
+          <button type="button" class="ctx-item glass-interactive" role="menuitem" @click="requestDelete">
             删除对话
           </button>
         </div>
@@ -193,7 +190,7 @@ onUnmounted(() => {
   font-size: 0.68rem;
   font-weight: 600;
   letter-spacing: 0.06em;
-  color: var(--muted);
+  color: var(--hint);
   margin: 0 0 0.45rem;
   padding: 0 0.35rem;
 }
@@ -214,9 +211,9 @@ onUnmounted(() => {
   text-align: left;
   padding: 0.54rem 0.72rem;
   margin: 0;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--glass-border-item);
-  background: var(--glass-sheen), var(--glass-layer-inset);
+  border-radius: var(--radius-item);
+  border: 1px solid transparent;
+  background: var(--glass-sheen), var(--glass-surface-chip);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   cursor: pointer;
@@ -226,24 +223,18 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  box-shadow: var(--glass-shadow-item), var(--glass-bevel-soft);
-  transition:
-    background 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease,
-    color 0.2s ease;
+  box-shadow: var(--glass-shadow-chip);
 }
 
 .conv-btn:hover:not(.active) {
-  background: var(--glass-sheen), var(--glass-layer-hover);
-  box-shadow: var(--glass-shadow-card), var(--glass-bevel-soft);
+  background: var(--glass-sheen), var(--glass-surface-hover);
 }
 
 .conv-btn.active {
   background: var(--glass-sheen), var(--select-bg);
   color: var(--primary-text);
-  border-color: var(--select-border);
-  box-shadow: var(--glass-shadow-item), var(--glass-bevel-soft);
+  border-color: transparent;
+  box-shadow: var(--glass-shadow-chip);
   font-weight: 600;
 }
 
@@ -253,12 +244,8 @@ onUnmounted(() => {
   gap: 0.35rem;
 }
 
-.sidebar-foot :deep(.theme-toggle) {
-  margin-bottom: 0;
-}
-
 .muted {
-  color: var(--muted);
+  color: var(--hint);
   font-size: 0.85rem;
   padding: 0.25rem;
 }
@@ -276,10 +263,9 @@ onUnmounted(() => {
   position: fixed;
   z-index: 9999;
   min-width: 10.5rem;
+  width: max-content;
   padding: 0.35rem;
-  border-radius: var(--radius-md) !important;
-  background: var(--glass-sheen), var(--glass-layer-card) !important;
-  box-shadow: var(--glass-shadow-card), var(--glass-bevel) !important;
+  border-radius: var(--radius-item);
 }
 
 .ctx-item {
@@ -287,18 +273,17 @@ onUnmounted(() => {
   width: 100%;
   text-align: left;
   padding: 0.5rem 0.65rem;
-  border: none;
-  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-item);
   background: transparent;
   color: var(--error-text);
   font: inherit;
   font-size: 0.88rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s ease;
 }
 
 .ctx-item:hover {
-  background: var(--glass-bg-subtle);
+  background: var(--glass-surface-chip);
 }
 </style>
