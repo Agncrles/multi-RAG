@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { splitCitation } from '@/utils/citation'
+import { renderAnswerBody } from '@/utils/renderMath'
 import type { ProgressState } from '@/types/api'
 import RagProgressPanel from './RagProgressPanel.vue'
 
@@ -10,6 +11,7 @@ const props = defineProps<{
 }>()
 
 const parsed = computed(() => splitCitation(props.content))
+const bodyHtml = computed(() => renderAnswerBody(parsed.value.body))
 </script>
 
 <template>
@@ -19,7 +21,7 @@ const parsed = computed(() => splitCitation(props.content))
       :state="progress"
       collapsed-default
     />
-    <div v-if="parsed.body" class="body">{{ parsed.body }}</div>
+    <div v-if="parsed.body" class="body" v-html="bodyHtml" />
     <div v-if="parsed.files.length" class="cite" :class="{ solo: !parsed.body }">
       <span class="cite-label">参考资料：</span>
       <span v-for="f in parsed.files" :key="f" class="cite-file glass-interactive">{{ f }}</span>
@@ -43,6 +45,17 @@ const parsed = computed(() => splitCitation(props.content))
 
 .body {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.body :deep(.katex-display) {
+  margin: 0.65rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.body :deep(.katex) {
+  font-size: 1.02em;
 }
 
 .cite {

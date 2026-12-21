@@ -1,4 +1,26 @@
 /* —— 浅色玻璃拟态：场景先于玻璃，面板无色 —— */
+input,
+textarea,
+button,
+select {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  background-color: transparent;
+  outline: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  color: inherit;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 :root {
   color-scheme: light;
 
@@ -51,6 +73,9 @@
   --glass-shadow-panel: var(--glass-depth), var(--glass-bevel);
   --glass-shadow-card: 0 12px 32px rgba(30, 35, 45, 0.09), var(--glass-bevel);
   --glass-shadow-chip: 0 8px 20px rgba(30, 35, 45, 0.08), var(--glass-bevel);
+  --glass-shadow-list-item: 0 8px 20px rgba(30, 35, 45, 0.06),
+    inset 0 1px 0 var(--glass-edge-top),
+    inset 0 -1px 0 var(--glass-edge-bottom);
   --glass-shadow-hover: 0 20px 44px rgba(30, 35, 45, 0.12), var(--glass-bevel);
 
   /* 兼容旧引用名，全部指向无色玻璃 token */

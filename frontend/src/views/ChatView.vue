@@ -272,6 +272,7 @@ onMounted(() => refreshList())
 .toggle input {
   width: 1rem;
   height: 1rem;
+  padding: 0;
   accent-color: var(--primary);
   cursor: pointer;
 }
@@ -304,12 +305,24 @@ onMounted(() => refreshList())
 .input-row input {
   flex: 1;
   min-width: 0;
-  padding: 0.55rem 0;
-  border: none;
+  border: 0;
   background: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0.55rem 0;
   font: inherit;
   font-size: 0.95rem;
   color: var(--text);
+  outline: none;
+}
+
+.input-row input:focus,
+.input-row input:focus-visible {
+  border: 0;
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
   outline: none;
 }
 
@@ -341,7 +354,7 @@ onMounted(() => refreshList())
 
   .input-row input {
     width: 100%;
-    padding: 0.35rem 0.25rem;
+    padding: 0.55rem 0;
   }
 
   .send-btn {

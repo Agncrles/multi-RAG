@@ -212,7 +212,7 @@ onUnmounted(() => {
   padding: 0.54rem 0.72rem;
   margin: 0;
   border-radius: var(--radius-item);
-  border: 1px solid transparent;
+  border: 0;
   background: var(--glass-sheen), var(--glass-surface-chip);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -223,19 +223,31 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  box-shadow: var(--glass-shadow-chip);
+  box-shadow: var(--glass-shadow-list-item);
 }
 
-.conv-btn:hover:not(.active) {
-  background: var(--glass-sheen), var(--glass-surface-hover);
+.conv-btn:hover:not(.active),
+.conv-btn.glass-interactive:hover:not(.active):not(:disabled) {
+  background: var(--glass-sheen), var(--glass-layer-hover);
+  border: 0;
+  box-shadow: var(--glass-shadow-list-item);
+  transform: none;
 }
 
-.conv-btn.active {
+.conv-btn.active,
+.conv-btn.active:hover,
+.conv-btn.active.glass-interactive:hover:not(:disabled) {
   background: var(--glass-sheen), var(--select-bg);
   color: var(--primary-text);
-  border-color: transparent;
-  box-shadow: var(--glass-shadow-chip);
+  border: 0;
+  box-shadow: var(--glass-shadow-list-item);
+  transform: none;
   font-weight: 600;
+}
+
+.conv-btn.glass-interactive:hover:not(:disabled),
+.conv-btn.glass-interactive:active:not(:disabled) {
+  border: 0;
 }
 
 .sidebar-foot {
