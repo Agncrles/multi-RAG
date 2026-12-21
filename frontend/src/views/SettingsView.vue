@@ -9,6 +9,7 @@ import {
 } from '@/api/documents'
 import { getSse } from '@/api/sse'
 import type { DocumentItem, IngestStatus, KeyStatus, ParamConfig } from '@/types/api'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 
 const router = useRouter()
 const section = ref<'library' | 'params' | 'keys'>('library')
@@ -85,37 +86,39 @@ onMounted(() => {
   <div class="settings-page">
     <button type="button" class="back" @click="router.push('/')">← 返回对话</button>
     <div class="settings-grid">
-      <nav class="nav">
+      <nav class="nav glass-panel">
         <h2>设置</h2>
         <button
           type="button"
-          class="btn block"
-          :class="{ primary: section === 'library' }"
+          class="btn block nav-btn"
+          :class="{ active: section === 'library' }"
           @click="section = 'library'"
         >
           文献库
         </button>
         <button
           type="button"
-          class="btn block"
-          :class="{ primary: section === 'params' }"
+          class="btn block nav-btn"
+          :class="{ active: section === 'params' }"
           @click="section = 'params'"
         >
           参数
         </button>
         <button
           type="button"
-          class="btn block"
-          :class="{ primary: section === 'keys' }"
+          class="btn block nav-btn"
+          :class="{ active: section === 'keys' }"
           @click="section = 'keys'"
         >
           密钥
         </button>
+        <div class="nav-divider" aria-hidden="true" />
+        <ThemeToggle />
       </nav>
-      <section class="body">
+      <section class="body glass-panel">
         <template v-if="section === 'library'">
           <h3>文献库</h3>
-          <div class="upload-row">
+          <div class="upload-row glass-inset">
             <input
               ref="fileInput"
               type="file"
@@ -141,12 +144,12 @@ onMounted(() => {
           <h4>已入库</h4>
           <p v-if="!docs.length" class="muted">还没有资料</p>
           <ul class="doc-list">
-            <li v-for="d in docs" :key="d.source">
-              <div>
+            <li v-for="d in docs" :key="d.source" class="doc-item">
+              <div class="doc-meta">
                 <strong>{{ d.source }}</strong>
                 <span class="muted"> · {{ d.chunk_count }} 段 · {{ d.create_time }}</span>
               </div>
-              <button type="button" class="btn small" @click="removeDoc(d.source)">
+              <button type="button" class="btn small del-doc" @click="removeDoc(d.source)">
                 删除
               </button>
             </li>
@@ -190,78 +193,269 @@ onMounted(() => {
 .settings-page {
   max-width: 960px;
   margin: 0 auto;
-  padding: 1rem;
+  padding: 1rem 0.85rem 1.5rem;
+  min-height: 100vh;
+  box-sizing: border-box;
 }
+
 .back {
-  border: none;
-  background: transparent;
+  border: 1px solid var(--glass-border-outer);
+  background: var(--glass-layer-inset);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   cursor: pointer;
-  font-size: 1rem;
-  margin-bottom: 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  margin-bottom: 0.75rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  box-shadow: var(--glass-shadow-sm);
+  transition: background 0.18s ease;
 }
+
+.back:hover {
+  background: var(--glass-layer-card);
+}
+
 .settings-grid {
   display: grid;
-  grid-template-columns: 10rem 1fr;
-  gap: 1.5rem;
+  grid-template-columns: minmax(8.5rem, 10rem) 1fr;
+  gap: 0.85rem;
+  align-items: start;
 }
+
+.nav {
+  padding: 0.85rem;
+  position: sticky;
+  top: 0.85rem;
+}
+
 .nav h2 {
   margin: 0 0 0.75rem;
-  font-size: 1.1rem;
+  font-size: 1.05rem;
+  font-weight: 600;
 }
+
+.nav-btn.active {
+  background: var(--glass-primary-bg);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  box-shadow: var(--glass-primary-shadow);
+}
+
+.nav-divider {
+  height: 1px;
+  margin: 0.35rem 0;
+  background: var(--border);
+}
+
+.nav :deep(.theme-toggle) {
+  margin-bottom: 0;
+}
+
+.body {
+  padding: 1rem 1.15rem 1.25rem;
+  min-width: 0;
+}
+
 .body h3 {
   margin-top: 0;
+  font-size: 1.05rem;
 }
+
+.body h4 {
+  font-size: 0.92rem;
+  margin: 1rem 0 0.5rem;
+}
+
 .upload-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.55rem;
   align-items: center;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.85rem;
 }
+
+.glass-inset {
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-panel);
+  background: var(--glass-layer-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
+}
+
+.upload-row input[type='file'] {
+  font-size: 0.82rem;
+  color: var(--text);
+  max-width: 100%;
+}
+
 .status {
   font-size: 0.85rem;
   color: var(--primary);
+  font-weight: 500;
 }
+
 .ingest-log {
   font-size: 0.82rem;
   margin: 0.5rem 0 1rem;
-  padding-left: 1.2rem;
+  padding: 0.65rem 0.85rem;
+  list-style: none;
+  border-radius: var(--radius-md);
+  background: var(--glass-layer-inset);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow: var(--glass-shadow-sm);
 }
+
+.ingest-log li {
+  padding: 0.2rem 0;
+  color: var(--muted);
+}
+
 .doc-list {
   list-style: none;
   padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
 }
-.doc-list li {
+
+.doc-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid var(--border);
+  gap: 0.65rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--glass-layer-inset);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow: var(--glass-shadow-sm), var(--glass-bevel);
 }
+
+.doc-meta {
+  min-width: 0;
+  font-size: 0.88rem;
+}
+
+.doc-meta strong {
+  word-break: break-all;
+}
+
+.del-doc:hover:not(:disabled) {
+  color: #ef4444;
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
 .params {
   display: grid;
-  grid-template-columns: 12rem 1fr;
-  gap: 0.35rem 1rem;
-  font-size: 0.9rem;
+  grid-template-columns: minmax(0, 12rem) 1fr;
+  gap: 0.45rem 0.85rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.88rem;
 }
+
 .params dt {
   color: var(--muted);
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-md);
+  background: var(--glass-layer-inset);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow: var(--glass-shadow-sm);
 }
+
+.params dd {
+  margin: 0;
+  font-weight: 500;
+  word-break: break-word;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-md);
+  background: var(--glass-layer-inset);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow: var(--glass-shadow-sm);
+}
+
 .key-card {
-  border: 1px solid var(--border);
-  border-radius: 0.65rem;
-  padding: 0.75rem;
-  margin-bottom: 0.75rem;
+  border: 1px solid var(--glass-border-outer);
+  border-radius: var(--radius-bubble);
+  padding: 0.85rem 0.95rem;
+  margin-bottom: 0.65rem;
+  background: var(--glass-layer-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
 }
+
+.key-card h4 {
+  margin: 0 0 0.35rem;
+  font-size: 0.92rem;
+}
+
+.key-card code {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .key-card pre {
-  background: var(--bg);
-  padding: 0.5rem;
-  border-radius: 0.45rem;
+  background: var(--chip);
+  padding: 0.55rem 0.65rem;
+  border-radius: var(--radius-sm);
   margin: 0.35rem 0;
+  border: 1px solid var(--glass-border-outer);
+  font-size: 0.8rem;
+  overflow-x: auto;
 }
+
 .muted {
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+@media (max-width: 768px) {
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .nav {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.35rem;
+  }
+
+  .nav h2 {
+    grid-column: 1 / -1;
+  }
+
+  .nav .btn.block {
+    margin-bottom: 0;
+    font-size: 0.8rem;
+    padding: 0.45rem 0.35rem;
+  }
+
+  .nav-divider,
+  .nav :deep(.theme-toggle) {
+    grid-column: 1 / -1;
+  }
+
+  .params {
+    grid-template-columns: 1fr;
+  }
+
+  .doc-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .del-doc {
+    align-self: flex-end;
+  }
 }
 </style>

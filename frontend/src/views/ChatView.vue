@@ -69,7 +69,6 @@ async function onNewChat() {
 
 async function onDelete(id: string) {
   if (streaming.value) return
-  if (!confirm('删除这段对话？')) return
   const res = await deleteConversation(id)
   await refreshList(res.current_id)
 }
@@ -162,7 +161,7 @@ onMounted(() => refreshList())
       @delete="onDelete"
       @settings="router.push('/settings')"
     />
-    <main class="chat">
+    <main class="chat glass-panel">
       <header class="chat-head">
         <h1>知识库助手</h1>
       </header>
@@ -176,14 +175,16 @@ onMounted(() => refreshList())
         />
       </div>
       <div class="chat-foot">
-        <label class="toggle">
-          <input v-model="useRag" type="checkbox" :disabled="streaming" />
-          <span>文献查询</span>
-        </label>
-        <p class="toggle-hint">
-          打开后按已入库文献检索再回答。关闭后不查本地文献，仍可联网。
-        </p>
-        <form class="input-row" @submit.prevent="send">
+        <div class="foot-controls">
+          <label class="toggle">
+            <input v-model="useRag" type="checkbox" :disabled="streaming" />
+            <span>文献查询</span>
+          </label>
+          <p class="toggle-hint">
+            打开后按已入库文献检索再回答。关闭后不查本地文献，仍可联网。
+          </p>
+        </div>
+        <form class="input-row input-glass" @submit.prevent="send">
           <input
             v-model="input"
             type="text"
@@ -191,7 +192,7 @@ onMounted(() => refreshList())
             :disabled="streaming"
             autocomplete="off"
           />
-          <button type="submit" class="btn primary" :disabled="streaming || !input.trim()">
+          <button type="submit" class="btn primary send-btn" :disabled="streaming || !input.trim()">
             发送
           </button>
         </form>
@@ -204,70 +205,153 @@ onMounted(() => refreshList())
 .layout {
   display: grid;
   grid-template-columns: minmax(12rem, 1fr) minmax(0, 2.6fr);
-  gap: 0.75rem;
+  gap: 0.85rem;
   height: 100vh;
   max-height: 100vh;
-  padding: 0.75rem;
+  padding: 0.85rem;
   box-sizing: border-box;
 }
+
 .chat {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-height: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 0.85rem;
   overflow: hidden;
 }
+
 .chat-head {
-  padding: 0.85rem 1rem;
+  padding: 0.95rem 1.15rem;
   border-bottom: 1px solid var(--border);
+  background: var(--glass-header-footer);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }
+
 .chat-head h1 {
   margin: 0;
-  font-size: 1.15rem;
+  font-size: 1.12rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
+
 .chat-scroll {
   overflow-y: auto;
-  padding: 0 1rem;
+  padding: 0.35rem 1rem 0.5rem;
   min-height: 0;
+  background: transparent;
 }
+
 .hint {
   color: var(--muted);
   font-size: 0.85rem;
+  padding: 0.5rem 0.25rem;
 }
+
 .chat-foot {
+  padding: 0.75rem 1rem 1rem;
   border-top: 1px solid var(--border);
-  padding: 0.65rem 1rem 0.85rem;
+  background: var(--glass-header-footer);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
+
+.foot-controls {
+  margin-bottom: 0.55rem;
+}
+
 .toggle {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.9rem;
-  font-weight: 500;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
 }
+
+.toggle input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
 .toggle-hint {
-  margin: 0.25rem 0 0.5rem;
-  font-size: 0.75rem;
+  margin: 0.3rem 0 0;
+  font-size: 0.74rem;
   color: var(--muted);
+  line-height: 1.45;
+  max-width: 36rem;
 }
+
 .input-row {
   display: flex;
-  gap: 0.5rem;
+  gap: 0.55rem;
+  align-items: center;
 }
+
+.input-glass {
+  padding: 0.45rem 0.45rem 0.45rem 0.85rem;
+  border-radius: var(--radius-panel);
+  background: var(--glass-layer-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.input-glass:focus-within {
+  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+  box-shadow: var(--glass-shadow-sm), var(--glass-focus-ring);
+}
+
 .input-row input {
   flex: 1;
-  padding: 0.55rem 0.75rem;
-  border-radius: 0.65rem;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  min-width: 0;
+  padding: 0.55rem 0;
+  border: none;
+  background: transparent;
   font: inherit;
+  font-size: 0.95rem;
+  color: var(--text);
+  outline: none;
 }
+
+.input-row input::placeholder {
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+.send-btn {
+  flex-shrink: 0;
+  padding-inline: 1.1rem;
+}
+
 @media (max-width: 768px) {
   .layout {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 0.65rem;
+    gap: 0.65rem;
+  }
+
+  .chat {
+    min-height: 0;
+  }
+
+  .input-glass {
+    flex-wrap: wrap;
+    padding: 0.55rem;
+  }
+
+  .input-row input {
+    width: 100%;
+    padding: 0.35rem 0.25rem;
+  }
+
+  .send-btn {
+    width: 100%;
   }
 }
 </style>

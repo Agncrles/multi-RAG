@@ -19,24 +19,28 @@ defineProps<{
       </div>
       <div v-else class="row assistant">
         <p class="role">助手</p>
-        <ErrorCard
-          v-if="m.failed"
-          :title="m.title"
-          :detail="m.detail || m.content"
-          :stage="m.stage"
-          :exc-name="m.exc_name"
-          :raw="m.raw"
-        />
-        <AssistantAnswer
-          v-else
-          :content="m.content"
-          :progress="m.progress"
-        />
+        <div class="assistant-col">
+          <ErrorCard
+            v-if="m.failed"
+            :title="m.title"
+            :detail="m.detail || m.content"
+            :stage="m.stage"
+            :exc-name="m.exc_name"
+            :raw="m.raw"
+          />
+          <AssistantAnswer
+            v-else
+            :content="m.content"
+            :progress="m.progress"
+          />
+        </div>
       </div>
     </template>
     <div v-if="streaming" class="row assistant">
       <p class="role">助手</p>
-      <RagProgressPanel :state="liveProgress ?? null" live />
+      <div class="assistant-col">
+        <RagProgressPanel :state="liveProgress ?? null" live />
+      </div>
     </div>
   </div>
 </template>
@@ -45,30 +49,52 @@ defineProps<{
 .messages {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  padding: 0.5rem 0 1rem;
+  gap: 1.1rem;
+  padding: 0.65rem 0 1.25rem;
 }
+
 .row {
   max-width: 100%;
 }
+
 .row.user {
   display: flex;
   justify-content: flex-end;
 }
+
 .user-bubble {
-  max-width: 85%;
-  padding: 0.65rem 0.9rem;
-  border-radius: 0.8rem;
-  background: var(--primary);
+  max-width: min(85%, 36rem);
+  padding: 0.8rem 1.05rem;
+  border-radius: var(--radius-bubble) var(--radius-bubble) 0.45rem var(--radius-bubble);
+  background: var(--glass-user-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-user-border);
+  box-shadow: var(--glass-user-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   color: #fff;
   white-space: pre-wrap;
+  line-height: 1.6;
+  font-size: 0.95rem;
 }
+
 .row.assistant {
-  max-width: 95%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: min(95%, 42rem);
 }
+
 .role {
-  font-size: 0.75rem;
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   color: var(--muted);
-  margin: 0 0 0.35rem;
+  margin: 0 0 0.35rem 0.35rem;
+  opacity: 0.85;
+}
+
+.assistant-col {
+  width: 100%;
+  min-width: 0;
 }
 </style>

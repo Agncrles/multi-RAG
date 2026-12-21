@@ -28,54 +28,62 @@ defineProps<{
 
 <style scoped>
 .err {
-  border: 1px solid #fecaca;
-  border-radius: 0.8rem;
-  padding: 0.95rem;
-  background: #fef7f7;
+  border: 1px solid var(--error-tint-border);
+  border-radius: var(--radius-bubble);
+  padding: 0.95rem 1rem;
+  background: var(--error-tint-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
   font-size: 0.88rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.25rem;
+  max-width: 100%;
 }
-@media (prefers-color-scheme: dark) {
-  .err {
-    background: rgba(63, 29, 29, 0.62);
-    border-color: rgba(252, 165, 165, 0.35);
-    color: #f5f5f4;
-  }
-}
+
 .err-head {
   display: flex;
   align-items: center;
   gap: 0.45rem;
   font-weight: 600;
-  color: #b91c1c;
+  color: var(--error-text);
 }
+
 .err-icon {
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.3rem;
+  height: 1.3rem;
   border-radius: 999px;
-  background: #fee2e2;
+  background: var(--glass-layer-inset);
+  border: 1px solid var(--error-tint-border);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 0.78rem;
+  flex-shrink: 0;
 }
+
 .err-detail,
 .err-stage {
-  margin: 0.35rem 0 0 1.7rem;
+  margin: 0.4rem 0 0 1.75rem;
   color: var(--muted);
   font-size: 0.8rem;
+  line-height: 1.5;
 }
+
 .err-more {
-  margin: 0.5rem 0 0 1.7rem;
+  margin: 0.55rem 0 0 1.75rem;
   font-size: 0.75rem;
+  color: var(--muted);
 }
+
 .err-raw {
-  margin-top: 0.35rem;
-  padding: 0.45rem;
-  border-radius: 0.5rem;
-  background: var(--bg);
+  margin-top: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: var(--radius-sm);
+  background: var(--chip);
+  border: 1px solid var(--glass-border-outer);
   font-family: ui-monospace, monospace;
   font-size: 0.72rem;
   word-break: break-all;
+  color: var(--text);
 }
 </style>

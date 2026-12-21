@@ -120,94 +120,130 @@ onUnmounted(() => {
 
 <style scoped>
 .rp {
-  border: 1px solid var(--border);
-  border-radius: 0.8rem;
+  border: 1px solid var(--glass-border-outer);
+  border-radius: var(--radius-bubble);
   padding: 0.85rem 1rem;
-  margin-bottom: 0.75rem;
-  background: var(--surface);
+  margin-bottom: 0.65rem;
+  background: var(--glass-layer-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow-card), var(--glass-bevel);
   font-size: 0.88rem;
+  color: var(--text);
 }
+
 .rp-failed {
-  border-color: #fecaca;
+  border-color: var(--error-tint-border);
+  background: var(--error-tint-bg);
 }
+
 .rp-head {
   display: flex;
   justify-content: space-between;
   font-weight: 600;
   margin-bottom: 0.5rem;
 }
+
 .rp-time {
   color: var(--muted);
   font-weight: 500;
+  font-size: 0.82rem;
 }
+
 .rp-bar {
-  height: 4px;
+  height: 5px;
   background: var(--border);
   border-radius: 999px;
   overflow: hidden;
   margin-bottom: 0.65rem;
 }
+
 .rp-fill {
   height: 100%;
-  background: linear-gradient(90deg, #0d9488, #2dd4bf);
+  background: var(--progress-fill);
   transition: width 0.25s ease;
+  border-radius: 999px;
 }
+
 .rp-steps {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 0.5rem;
 }
+
 .rp-step {
   display: flex;
   align-items: center;
   gap: 0.35rem;
   font-size: 0.78rem;
   opacity: 0.55;
+  padding: 0.2rem 0.45rem;
+  border-radius: 999px;
+  background: var(--glass-layer-inset);
+  border: 1px solid var(--glass-border-outer);
 }
+
 .rp-step.active,
 .rp-step.done {
   opacity: 1;
 }
+
 .rp-step.failed {
-  color: #b91c1c;
+  color: var(--error-text);
   opacity: 1;
 }
+
 .rp-icon {
-  width: 1.25rem;
+  width: 1.1rem;
   text-align: center;
+  flex-shrink: 0;
 }
+
 .rp-logs {
   list-style: none;
   margin: 0;
   padding: 0;
 }
+
 .rp-logs li {
   display: flex;
   gap: 0.4rem;
-  padding: 0.25rem 0;
+  padding: 0.3rem 0;
   font-size: 0.8rem;
   color: var(--muted);
+  line-height: 1.45;
 }
+
 .rp-logs li.active {
   color: var(--text);
 }
+
 .rp-logs li.failed {
-  color: #b91c1c;
+  color: var(--error-text);
 }
+
 .rp-badge {
   margin-left: 0.35rem;
-  padding: 0 0.35rem;
-  border-radius: 0.35rem;
-  background: var(--border);
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: var(--glass-layer-inset);
+  border: 1px solid var(--glass-border-outer);
   font-size: 0.72rem;
 }
+
 .rp-details summary {
   cursor: pointer;
   font-weight: 600;
   user-select: none;
+  color: var(--text);
 }
+
 .rp-body {
   margin-top: 0.5rem;
+}
+
+.rp-detail {
+  color: var(--muted);
 }
 </style>
