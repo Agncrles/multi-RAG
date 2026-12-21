@@ -66,12 +66,13 @@ defineProps<{
   max-width: min(85%, 36rem);
   padding: 0.8rem 1.05rem;
   border-radius: var(--radius-bubble) var(--radius-bubble) 0.45rem var(--radius-bubble);
-  background: var(--glass-user-bg);
+  background: var(--glass-sheen), var(--glass-user-bg);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-user-border);
-  box-shadow: var(--glass-user-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: var(--glass-user-shadow), var(--glass-bevel);
   color: #fff;
+  text-shadow: 0 1px 2px rgba(50, 30, 18, 0.14);
   white-space: pre-wrap;
   line-height: 1.6;
   font-size: 0.95rem;

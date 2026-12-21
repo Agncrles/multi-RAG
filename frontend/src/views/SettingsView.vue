@@ -238,10 +238,11 @@ onMounted(() => {
 }
 
 .nav-btn.active {
-  background: var(--glass-primary-bg);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #fff;
-  box-shadow: var(--glass-primary-shadow);
+  background: var(--glass-sheen), var(--select-bg);
+  border-color: var(--select-border);
+  color: var(--primary-text);
+  box-shadow: var(--glass-shadow-sm), var(--glass-bevel);
+  font-weight: 600;
 }
 
 .nav-divider {

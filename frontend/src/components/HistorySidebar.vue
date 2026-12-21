@@ -115,21 +115,23 @@ onUnmounted(() => {
       <template v-else>
         <section v-for="g in groups" :key="g.label" class="group">
           <p class="group-label">{{ g.label }}</p>
-          <button
-            v-for="id in g.conversation_ids"
-            :key="id"
-            type="button"
-            class="conv-btn"
-            :class="{ active: id === currentId }"
-            @click="onSelect(id)"
-            @contextmenu="onContextMenu($event, id)"
-            @touchstart.passive="onTouchStart($event, id)"
-            @touchend="onTouchEnd"
-            @touchcancel="onTouchEnd"
-            @touchmove="onTouchEnd"
-          >
-            {{ title(id) }}
-          </button>
+          <div class="group-items">
+            <button
+              v-for="id in g.conversation_ids"
+              :key="id"
+              type="button"
+              class="conv-btn"
+              :class="{ active: id === currentId }"
+              @click="onSelect(id)"
+              @contextmenu="onContextMenu($event, id)"
+              @touchstart.passive="onTouchStart($event, id)"
+              @touchend="onTouchEnd"
+              @touchcancel="onTouchEnd"
+              @touchmove="onTouchEnd"
+            >
+              {{ title(id) }}
+            </button>
+          </div>
         </section>
       </template>
     </div>
@@ -176,7 +178,15 @@ onUnmounted(() => {
 .history {
   min-height: 0;
   overflow-y: auto;
-  padding-right: 0.15rem;
+  padding: 0 0.1rem 0.15rem 0;
+}
+
+.group {
+  margin-bottom: 0.85rem;
+}
+
+.group:last-child {
+  margin-bottom: 0.25rem;
 }
 
 .group-label {
@@ -184,23 +194,29 @@ onUnmounted(() => {
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--muted);
-  margin: 0.65rem 0 0.35rem;
-  padding-left: 0.25rem;
+  margin: 0 0 0.45rem;
+  padding: 0 0.35rem;
 }
 
 .group:first-child .group-label {
-  margin-top: 0.15rem;
+  margin-top: 0.1rem;
+}
+
+.group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
 }
 
 .conv-btn {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 0.52rem 0.7rem;
-  margin-bottom: 0.35rem;
+  padding: 0.54rem 0.72rem;
+  margin: 0;
   border-radius: var(--radius-md);
-  border: 1px solid var(--glass-border-outer);
-  background: var(--glass-layer-inset);
+  border: 1px solid var(--glass-border-item);
+  background: var(--glass-sheen), var(--glass-layer-inset);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   cursor: pointer;
@@ -210,25 +226,25 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  box-shadow: var(--glass-shadow-sm), var(--glass-bevel);
+  box-shadow: var(--glass-shadow-item), var(--glass-bevel-soft);
   transition:
-    background 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    color 0.18s ease;
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    color 0.2s ease;
 }
 
 .conv-btn:hover:not(.active) {
-  background: var(--glass-layer-card);
+  background: var(--glass-sheen), var(--glass-layer-hover);
+  box-shadow: var(--glass-shadow-card), var(--glass-bevel-soft);
 }
 
 .conv-btn.active {
-  background: var(--glass-primary-bg);
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.25);
-  box-shadow: var(--glass-primary-shadow);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: var(--glass-sheen), var(--select-bg);
+  color: var(--primary-text);
+  border-color: var(--select-border);
+  box-shadow: var(--glass-shadow-item), var(--glass-bevel-soft);
+  font-weight: 600;
 }
 
 .sidebar-foot {
@@ -262,7 +278,7 @@ onUnmounted(() => {
   min-width: 10.5rem;
   padding: 0.35rem;
   border-radius: var(--radius-md) !important;
-  background: var(--glass-layer-card) !important;
+  background: var(--glass-sheen), var(--glass-layer-card) !important;
   box-shadow: var(--glass-shadow-card), var(--glass-bevel) !important;
 }
 

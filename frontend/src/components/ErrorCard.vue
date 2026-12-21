@@ -31,7 +31,7 @@ defineProps<{
   border: 1px solid var(--error-tint-border);
   border-radius: var(--radius-bubble);
   padding: 0.95rem 1rem;
-  background: var(--error-tint-bg);
+  background: var(--glass-sheen), var(--error-tint-bg);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-shadow-card), var(--glass-bevel);

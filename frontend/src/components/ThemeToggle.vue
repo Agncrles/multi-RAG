@@ -27,7 +27,7 @@ const { isDark, toggleLightDark } = useTheme()
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--glass-border-outer);
-  background: var(--glass-layer-inset);
+  background: var(--glass-sheen), var(--glass-layer-inset);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   color: var(--text);
@@ -43,7 +43,7 @@ const { isDark, toggleLightDark } = useTheme()
 }
 
 .theme-toggle:hover {
-  background: var(--glass-layer-card);
+  background: var(--glass-sheen), var(--glass-layer-hover);
 }
 
 .theme-toggle:active {

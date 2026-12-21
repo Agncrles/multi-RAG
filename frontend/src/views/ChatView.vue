@@ -293,7 +293,7 @@ onMounted(() => refreshList())
 .input-glass {
   padding: 0.45rem 0.45rem 0.45rem 0.85rem;
   border-radius: var(--radius-panel);
-  background: var(--glass-layer-card);
+  background: var(--glass-sheen), var(--glass-layer-card);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border-outer);

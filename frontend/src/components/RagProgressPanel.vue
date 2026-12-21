@@ -124,7 +124,7 @@ onUnmounted(() => {
   border-radius: var(--radius-bubble);
   padding: 0.85rem 1rem;
   margin-bottom: 0.65rem;
-  background: var(--glass-layer-card);
+  background: var(--glass-sheen), var(--glass-layer-card);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-shadow-card), var(--glass-bevel);

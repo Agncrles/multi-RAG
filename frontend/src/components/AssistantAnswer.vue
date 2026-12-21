@@ -32,7 +32,7 @@ const parsed = computed(() => splitCitation(props.content))
   line-height: 1.65;
   padding: 0.85rem 1.05rem;
   border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble) 0.45rem;
-  background: var(--glass-layer-card);
+  background: var(--glass-sheen), var(--glass-layer-card);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border-outer);
@@ -70,11 +70,11 @@ const parsed = computed(() => splitCitation(props.content))
 .cite-file {
   padding: 0.22rem 0.55rem;
   border-radius: 999px;
-  background: var(--glass-layer-inset);
+  background: var(--glass-sheen), var(--glass-layer-inset);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border-outer);
-  box-shadow: var(--glass-shadow-sm);
+  box-shadow: var(--glass-shadow-sm), var(--glass-bevel);
   font-size: 0.76rem;
   color: var(--text);
   max-width: 100%;
