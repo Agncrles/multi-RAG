@@ -1,5 +1,5 @@
 def progress_record(state: dict | None) -> dict | None:
-    """与 app_file_upload._progress_record 一致，用于持久化助手消息里的 progress。"""
+    """持久化助手消息里的 progress 字段（回放时可折叠展示检索过程）。"""
     if not state or not state.get("logs"):
         return None
     return {

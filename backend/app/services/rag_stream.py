@@ -7,7 +7,7 @@ from app.deps import get_rag_service
 from app.services import chat_store, conversation_ops
 from app.util.progress import progress_record, title_from_user_text
 from app.util.sse import format_sse
-from ui_rag_progress import error_record
+from app.util.error_record import error_record
 
 
 async def stream_ask(

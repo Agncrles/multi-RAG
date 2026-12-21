@@ -1,4 +1,4 @@
-"""对话与 chat_state 的 SQLite 读写，表结构与 app_file_upload 一致。"""
+"""对话与 chat_state 的 SQLite 读写（conversations / chat_state 表）。"""
 import json
 import sqlite3
 import uuid

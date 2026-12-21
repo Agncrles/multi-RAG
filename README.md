@@ -8,13 +8,13 @@
 
 嵌入、对话、视觉和重排序都走硅基流动，密钥放在 `RAG案例/.env` 的 `SILICONFLOW_API_KEY` 里。网页搜索的密钥是同一个文件里的 `QIANFAN_ACCESS_TOKEN`。MinerU 装在 `G:\MinerU`，不装进本案例的 Python 环境。
 
-**前后端分离（本仓库新增）**：`backend/` 为 FastAPI，复用本目录下 `rag.py`、`knowledge.py` 等；`frontend/` 为 Vue 3 + Vite。问答与入库进度走 SSE。`app_file_upload.py` 与 `ui_rag_progress.py` **保留**作 Streamlit 对照，仍可用 `streamlit run app_file_upload.py` 启动。接口说明见 `backend/README.md`，前端说明见 `frontend/README.md`。
+**Web 界面**：`backend/` 为 FastAPI，复用本目录下 `rag.py`、`knowledge.py` 等；`frontend/` 为 Vue 3 + Vite。问答与入库进度走 SSE。接口说明见 `backend/README.md`，前端说明见 `frontend/README.md`。
 
 ---
 
 ## 一、这一版做了什么
 
-**新增：文献查询开关。** 输入框上方有「文献查询」开关，默认打开，状态保存在 `st.session_state["use_rag"]`，通过 `ask(..., use_rag=...)` 传给 `RagService`。打开时走完整的本地检索链路；关闭时跳过锁定文献、表号/图号定位、向量召回和重排，进度面板会标明「文献查询已关闭」。联网与路由判断不受开关影响——关文献查询后仍可问常识或时效问题，由模型决定是否搜网页。
+**新增：文献查询开关。** 聊天页有「文献查询」开关，默认打开，由前端在 `POST /api/v1/chat/stream` 传入 `use_rag`，再交给 `RagService.ask(..., use_rag=...)`。打开时走完整的本地检索链路；关闭时跳过锁定文献、表号/图号定位、向量召回和重排，进度面板会标明「文献查询已关闭」。联网与路由判断不受开关影响——关文献查询后仍可问常识或时效问题，由模型决定是否搜网页。
 
 **新增：联网路由。** 本地 `docs` 为空时（包括文献查询关闭、或打开后重排没留下任何片段），先调用与问答同一个 `chat_model` 的 `route_chain`，按 `route_prompt` 只输出「是」或「否」。`_need_web()` 只看回答是否以「是」开头；否、空、解释性长文或接口失败一律当作不联网，走 `direct_chain`。本地已有片段时不走路由，行为与以前相同。检索进度里会单独显示「正在判断是否需要联网查询」及耗时。
 
@@ -24,7 +24,7 @@
 
 **上一版起已有：向量检索也限定在单篇文献内。** `similarity_search` 加了 `source` 参数，用 Chroma 的 `where={"source": ...}` 过滤。锁定的文档一条都没召回时退回全库重查——文档都有几百段，正常查询不可能 0 条，0 条就是锁错或没入库的信号。
 
-**上一版起已有：检索进度面板。** `ui_rag_progress.py` 把 `ask_tracked` 上报的状态渲染成步骤条和日志列表，每一阶段显示标题、耗时和徽标（「结构定位」或「重排已执行」），能一眼看出这轮走的是哪条检索线路。
+**检索进度：** `ask_tracked` 经 SSE 把状态推到前端，Vue 组件渲染步骤条和日志列表，每一阶段显示标题、耗时和徽标（「结构定位」或「重排已执行」），能一眼看出这轮走的是哪条检索线路。
 
 **界面与设置页**：左侧按日期分组展示历史对话；「设置」中集中管理文献库上传、解析入库、已入库列表与密钥状态（检索参数仍写在 `config_data.py`，设置页仅提示）。
 
@@ -54,7 +54,6 @@
 - **本地无片段时由模型决定是否联网**：先走路由判断；只有模型输出「是」才调用千帆。搜索无结果或未配置千帆密钥时，走模型自身知识，并按 `【模型回答】` 约定决定是否附来源。
 - **多段历史对话**：左侧列表可新开、切换对话，记录存在 SQLite 里。
 - **检索过程可见**：等待时有步骤条和日志，能看出这轮走的是结构定位还是向量检索、各自花了多久。
-- **浅色 / 暗色**：右上角 Streamlit 菜单里切换，样式在 `.streamlit/config.toml`。
 - **索引自动重建**：切块长度、分隔符、嵌入模型、向量维度或距离度量一变，自动清空旧向量重新入库。
 
 ---
@@ -115,8 +114,8 @@ flowchart TD
 | 检索 + 重排序 | `vector_stores.py` | `similarity_search`、`rerank` |
 | 锁定文献 + 结构定位 | `rag.py` | `_history_sources`、`_pick_source`、`_figure_ref`、`_find_ref_block`、`_block_to_doc` |
 | 问答编排 | `rag.py` | `ask`、`ask_tracked`、`_need_web`、`_image_paths`、`_ask_with_images` |
-| 检索进度 UI | `ui_rag_progress.py` | 步骤条、日志、错误卡片 |
-| 网页界面 | `app_file_upload.py` | 聊天、文献查询开关、设置页、历史对话 |
+| HTTP API | `backend/` | 对话、文献、SSE 问答、配置只读 |
+| Web 前端 | `frontend/` | 聊天、设置、进度条、错误卡片 |
 
 ---
 
@@ -127,15 +126,14 @@ flowchart TD
 | 技术 | 本机版本 | 用途 |
 |---|---|---|
 | Python | 3.13 | 运行环境（Conda env `langgraph`） |
-| Streamlit | 1.66 | 聊天式 Web 界面、文件上传、会话状态、浅色/暗色主题 |
+| FastAPI + Uvicorn | — | REST / SSE API |
+| Vue 3 + Vite | — | 聊天与设置页 |
 | LangChain Core | 1.6 | `PromptTemplate`、`RunnableLambda`、LCEL 管道 |
 | LangChain OpenAI | 1.1 | 用 OpenAI 兼容接口调用硅基流动的对话和嵌入模型 |
 | LangChain Text Splitters | 1.1 | `RecursiveCharacterTextSplitter` 递归切块 |
 | ChromaDB | 1.5 | 本地持久化向量库（HNSW + cosine） |
 | 标准库 urllib | — | 调用硅基流动 `/v1/rerank` 和千帆网页搜索 |
 | SQLite | 标准库 | 资料指纹表 + 对话记录（`knowledge.db`） |
-
-> `streamlit` 需要较新版本（本机 1.66）：代码里用了 `width="stretch"`、`st.container(key=...)`、`st.columns(vertical_alignment=...)` 和 `st.html(..., unsafe_allow_javascript=True)` 这些较新的 API，老版本会直接报 `TypeError`。
 
 ### 用到的模型
 
@@ -229,7 +227,7 @@ key 的算法：去扩展名、剥掉末尾 arXiv 号、转小写、去掉空白
 
 搜索结果不写入 Chroma。千帆查询有长度限制，`_search_query()` 会把问题截到大约 72 个长度单位（一个汉字算 2）。搜到网页时走 `web_prompt`，回答依据标题和摘要；搜索为空则仍走 `direct_prompt`。
 
-改完 `rag.py` 或 `config_data.py` 后要重启 Streamlit。`@st.cache_resource` 会把 `RagService` 留在进程里，不重启的话界面仍在用旧链路。
+改完 `rag.py` 或 `config_data.py` 后要重启 FastAPI 进程（`deps` 里缓存的 `RagService` 不会自动热更新）。
 
 ### 4. 靠 prompt 标记区分「来自资料」还是「来自模型」
 
@@ -250,25 +248,13 @@ key 的算法：去扩展名、剥掉末尾 arXiv 号、转小写、去掉空白
 它的调用时机只有两处，都不是页面启动时：
 
 - `python knowledge.py` 跑批量入库前；
-- 网页里第一次点「解析并入库」，`get_knowledge_service()` 内部先调一次（`@st.cache_resource` 保证一个进程只跑一次）。
+- API 进程里第一次入库或问答时，`backend/app/deps.py` 的 `get_knowledge_service()` / `get_rag_service()` 会初始化（进程内缓存）。
 
 ### 7. 会话状态与数据持久化
 
-Streamlit 每次交互都会重跑整个脚本，所以：
-
-- 对话列表放在 `st.session_state`，只在本次会话第一次进入时读库；
-- 模型对象（`RagService`、`KnowledgeBaseService`）用 `@st.cache_resource` 缓存，整个进程只初始化一次；
-- `rag` 采用函数内延迟导入，让页面先画出来，等第一次提问再加载模型。
-
-对话表设计得很简单：`conversations` 一段对话一行，消息整体存成 JSON 文本；`chat_state` 只记当前选中的 id。这样切对话不需要改动任何消息行。
-
-### 8. 聊天气泡和浅色 / 暗色
-
-用户消息靠右、助手消息靠左。气泡背景画在 `[data-testid="stMarkdownContainer"]` 上，避免外层 flex 把框裁得比文字矮。颜色用 `light-dark()`，不用空的 `var(--primary-color)`。主题色、圆角和字体在 `.streamlit/config.toml` 的 `[theme.light]` / `[theme.dark]`，切换入口是页面右上角菜单。
-
-### 9. 前端滚动控制
-
-聊天页要的是「页面不滚、消息区自己滚、新消息自动贴底」。这靠注入一小段 JS 实现：定时器轮询，把消息容器 `scrollTop` 设为 `scrollHeight`；用户一旦向上滚轮就取消贴底标记，不再把视口强行拽回底部。
+- 对话存在 SQLite `knowledge.db`：`conversations` 一行一段，`messages` 为 JSON；`chat_state` 记当前选中的 `current_id`。
+- 前端发送问题后由 `POST /chat/stream` 写入 user / assistant；结束后前端再 `GET /conversations/{id}` 与列表对齐。
+- 模型对象在 API 进程内单例缓存，重启 uvicorn 后重新加载。
 
 ---
 
@@ -283,13 +269,11 @@ RAG案例/
 ├── knowledge.py            # 知识库入库，把解析和说明之后的 content_list 切成片段、变成向量，写入 Chroma 和 SQLite。
 ├── vector_stores.py        # 向量检索与重排序，只读 Chroma，不解析文件，也不调用视觉模型。
 ├── rag.py                  # 问答编排，负责改写问题、锁定文献、按表号图号定位、检索、决定用哪个模型回答，以及在答案末尾附上文件名。
-├── ui_rag_progress.py      # 把 ask_tracked 上报的进度状态渲染成步骤条和日志列表，纯 HTML/CSS，不发请求。
-├── app_file_upload.py      # Streamlit 聊天页，只负责界面、上传和历史，解析与回答都调用别的模块。
-├── boot.bat                # 双击后检查 Python、安装依赖并打开网页。
-├── requirements.txt        # boot.bat 安装依赖时使用的版本。
+├── backend/                # FastAPI：对话、文献、SSE 问答。
+├── frontend/               # Vue 3 + Vite 聊天与设置页。
+├── requirements.txt        # Python 依赖（含 FastAPI 与 RAG 栈）。
 ├── .env.example            # 密钥模板，复制成 .env 后填写。
-├── .streamlit/config.toml  # 浅色和暗色主题。
-├── data/                   # 18 个中文 txt，以及 11 份 RAG 论文 PDF。
+├── data/                   # 样例 txt / pdf（解析产物不入库）。
 ├── .gitignore              # 忽略虚拟环境、向量库、密钥、解析图片和 content_list。
 │
 ├── ../rag_chroma/          # 向量库。必须是纯英文路径，中文目录下 HNSW 索引会写坏。
@@ -320,29 +304,7 @@ QIANFAN_ACCESS_TOKEN=bce-v3/你的千帆密钥
 pip install -r requirements.txt
 ```
 
-### 3. boot.bat
-
-把整个 `RAG案例` 文件夹拷到另一台 Windows 电脑。那台电脑需要已安装 Python 3.11 或更高版本，并勾选 Add python.exe to PATH。`.env` 要一起拷走。已有向量库在上一级的 `rag_chroma`，想保留检索结果就把这个文件夹也拷走；若新位置的路径里有中文，向量库会自动改放到 `C:\rag_case_chroma`，需要把原来的 `rag_chroma` 内容放进去。
-
-双击 `boot.bat`。第一次会在文件夹里创建 `.venv` 并按 `requirements.txt` 安装依赖，然后打开 http://localhost:8501。本机如果已经有 `E:\anaconda\envs\langgraph`，会直接用它，不再装一套。
-
-MinerU 仍在 `G:\MinerU`。没有它时，已经入库的资料可以提问；新的 PDF 和 DOCX 解析会失败。
-
-### 4. 命令行启动
-
-**命令行批量入库**（把 `data/` 下的 txt、pdf、docx 写进向量库。PDF 会调用 MinerU，并请求硅基流动写说明和嵌入）：
-
-```bash
-python knowledge.py
-```
-
-**启动网页（Streamlit 对照版）**（可上传、可提问、有历史对话）：
-
-```bash
-streamlit run app_file_upload.py
-```
-
-**启动前后端分离版**：
+### 3. 启动 Web（FastAPI + Vue）
 
 ```bash
 # 终端 1：API（工作目录 backend）
@@ -357,9 +319,17 @@ npm run dev
 
 浏览器打开 http://localhost:5173。生产环境可先 `npm run build`，再由静态服务器反代 `/api`。
 
-`data/` 里有 18 份中文 txt，以及 11 份 RAG 论文 PDF。**这一版改过解析和说明之后，旧向量对不上新的 content_list。** 需要重新跑 `python knowledge.py`，或在网页里把 PDF 再传一次。索引为空时提问不会报错，只是检索结果为空，接着尝试网页搜索或模型自身知识。
+### 4. 命令行批量入库
 
-MinerU 依赖 `G:\MinerU\.venv` 和 `G:\MinerU\models`。换机器时改 `parsers.py` 里的 `MINERU_PYTHON`，或设置环境变量 `MINERU_PYTHON`。
+把 `data/` 下的 txt、pdf、docx 写进向量库（PDF 会调用 MinerU，并请求硅基流动写说明和嵌入）：
+
+```bash
+python knowledge.py
+```
+
+也可在 Web「设置 → 文献库」上传并解析入库。
+
+拷贝到另一台机器时准备 Python 3.11+、复制 `.env`，向量库默认在上级 `rag_chroma`（路径含中文时会落到 `C:\rag_case_chroma`，见 `config_data._chroma_dir`）。MinerU 路径通过 `parsers.py` 或环境变量 `MINERU_PYTHON` 配置。
 
 ### 5. 单独调试检索
 

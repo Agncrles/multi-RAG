@@ -4,7 +4,7 @@ from app.services import chat_store
 
 
 def history_groups(conversations: list[dict]) -> list[dict]:
-    """与 app_file_upload._history_groups 一致。"""
+    """侧栏历史分组：今天 / 昨天 / 七天内 / 更早。"""
     today = datetime.now().date()
     buckets = {"今天": [], "昨天": [], "七天内": [], "更早": []}
     for conv in conversations:
