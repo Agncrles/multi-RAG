@@ -118,7 +118,7 @@ onUnmounted(() => {
               v-for="id in g.conversation_ids"
               :key="id"
               type="button"
-              class="conv-btn glass-interactive"
+              class="conv-btn"
               :class="{ active: id === currentId }"
               @click="onSelect(id)"
               @contextmenu="onContextMenu($event, id)"
@@ -223,31 +223,25 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  box-shadow: var(--glass-shadow-list-item);
+  box-shadow: var(--glass-shadow-flat);
+  transition: var(--transition);
 }
 
-.conv-btn:hover:not(.active),
-.conv-btn.glass-interactive:hover:not(.active):not(:disabled) {
-  background: var(--glass-sheen), var(--glass-layer-hover);
+.conv-btn:hover:not(.active) {
+  background: var(--glass-sheen), var(--glass-hover-tint);
+  transform: translateY(-2px);
+  box-shadow: var(--glass-shadow-flat-hover);
   border: 0;
-  box-shadow: var(--glass-shadow-list-item);
-  transform: none;
 }
 
 .conv-btn.active,
-.conv-btn.active:hover,
-.conv-btn.active.glass-interactive:hover:not(:disabled) {
+.conv-btn.active:hover {
   background: var(--glass-sheen), var(--select-bg);
   color: var(--primary-text);
   border: 0;
-  box-shadow: var(--glass-shadow-list-item);
-  transform: none;
+  box-shadow: var(--glass-shadow-flat);
   font-weight: 600;
-}
-
-.conv-btn.glass-interactive:hover:not(:disabled),
-.conv-btn.glass-interactive:active:not(:disabled) {
-  border: 0;
+  transform: none;
 }
 
 .sidebar-foot {
@@ -285,7 +279,7 @@ onUnmounted(() => {
   width: 100%;
   text-align: left;
   padding: 0.5rem 0.65rem;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-item);
   background: transparent;
   color: var(--error-text);

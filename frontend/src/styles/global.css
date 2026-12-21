@@ -1,26 +1,4 @@
 /* —— 浅色玻璃拟态：场景先于玻璃，面板无色 —— */
-input,
-textarea,
-button,
-select {
-  font: inherit;
-  border: 0;
-  background: transparent;
-  background-color: transparent;
-  outline: none;
-  box-shadow: none;
-  border-radius: 0;
-  padding: 0;
-  color: inherit;
-}
-
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-
 :root {
   color-scheme: light;
 
@@ -59,7 +37,7 @@ select:focus-visible {
   --glass-surface-panel: rgba(255, 255, 255, 0.12);
   --glass-surface-card: rgba(255, 255, 255, 0.15);
   --glass-surface-chip: rgba(255, 255, 255, 0.18);
-  --glass-surface-hover: rgba(255, 255, 255, 0.18);
+  --glass-surface-hover: rgba(255, 255, 255, 0.3);
   --glass-sheen: linear-gradient(to bottom, rgba(255, 255, 255, 0.12), transparent);
   --glass-blur: blur(14px) saturate(160%);
   --glass-header-footer: rgba(255, 255, 255, 0.12);
@@ -77,6 +55,9 @@ select:focus-visible {
     inset 0 1px 0 var(--glass-edge-top),
     inset 0 -1px 0 var(--glass-edge-bottom);
   --glass-shadow-hover: 0 20px 44px rgba(30, 35, 45, 0.12), var(--glass-bevel);
+  --glass-shadow-flat: 0 6px 16px rgba(30, 35, 45, 0.06);
+  --glass-shadow-flat-hover: 0 10px 22px rgba(30, 35, 45, 0.09);
+  --glass-hover-tint: rgba(75, 75, 79, 0.08);
 
   /* 兼容旧引用名，全部指向无色玻璃 token */
   --glass-layer-panel: var(--glass-surface-panel);
@@ -154,6 +135,28 @@ select:focus-visible {
 
 * {
   box-sizing: border-box;
+}
+
+input,
+textarea,
+button,
+select {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  background-color: transparent;
+  outline: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  color: inherit;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 html,
