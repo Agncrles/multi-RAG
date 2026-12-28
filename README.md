@@ -1,12 +1,14 @@
-# RAG 知识库问答
+# multi-RAG · 本地文献知识库问答
 
-这一版在上一版（文献锁定、表号/图号结构定位）的基础上，又加了两件事：**聊天页可开关「文献查询」**，以及**本地没有命中片段时，由大模型先判断要不要联网，再决定是否调用千帆**。
+仓库地址：<https://github.com/Agncrles/multi-RAG>。每个源码文件的一句话说明见 [`FILES.md`](FILES.md)。
 
-关掉文献查询后，不再锁定文献、不做结构定位、不走向量检索和重排，但可以照常聊天；若本地没有片段，仍会走路由判断，需要时联网，否则直接用对话模型回答。打开文献查询时，流程与上一版一致：先判断在问哪篇文献、有没有提到表号图号；提到就直接到 `content_list.json` 里按 caption 定位；没提到就走向量检索，锁定了文献就只在该文件内召回。拿到片段后，命中图片就连原图交给视觉模型，只命中文字就按片段回答；本地一段都没有时，先走 `route_prompt` 输出「是」或「否」，只有「是」才调千帆，否则走 `direct_prompt`，避免打招呼、问模型身份这类问题也被强行搜网页。
+这一版在文献锁定、表号/图号结构定位、**文献查询开关**与**联网路由**之上，又加了：**多路向量召回（RRF + 重排）**、**多轮文献焦点继承（换话题自动解锁全库）**，以及 **Vue 聊天页后台继续生成**（可切换设置或其它对话）。
 
-资料解析部分仍是 txt、PDF 和 DOCX：PDF 与 Word 由 G 盘上的 MinerU 拆成按阅读顺序排列的内容块，图片、表格和公式再带上周围正文写成说明，然后和正文一起嵌入 Chroma。
+关掉文献查询后，不再锁定文献、不做结构定位、不走向量检索和重排，但可以照常聊天；若本地没有片段，仍会走路由判断，需要时联网，否则直接用对话模型回答。打开文献查询时，先判断在问哪篇文献、有没有提到表号图号；提到就直接到 `content_list.json` 里按 caption 定位；没提到就走多路向量检索，仅在明显接续同一文献时限定 `source`，否则搜全库。拿到片段后，命中图片就连原图交给视觉模型，只命中文字就按片段回答；本地一段都没有时，先走 `route_prompt` 输出「是」或「否」，只有「是」才调千帆，否则走 `direct_prompt`，避免打招呼、问模型身份这类问题也被强行搜网页。
 
-嵌入、对话、视觉和重排序都走硅基流动，密钥放在 `RAG案例/.env` 的 `SILICONFLOW_API_KEY` 里。网页搜索的密钥是同一个文件里的 `QIANFAN_ACCESS_TOKEN`。MinerU 装在 `G:\MinerU`，不装进本案例的 Python 环境。
+资料解析部分仍是 txt、PDF 和 DOCX：PDF 与 Word 经 MinerU 拆成按阅读顺序排列的内容块，图片、表格和公式再带上周围正文写成说明，然后和正文一起嵌入 Chroma。
+
+嵌入、对话、视觉和重排序都走硅基流动，密钥放在项目根目录 `.env` 的 `SILICONFLOW_API_KEY` 里。网页搜索的密钥是同一个文件里的 `QIANFAN_ACCESS_TOKEN`。MinerU 需本机单独安装（见 `parsers.py` / 环境变量 `MINERU_PYTHON`），不装进本仓库的 Python 环境。
 
 **Web 界面**：`backend/` 为 FastAPI，复用本目录下 `rag.py`、`knowledge.py` 等；`frontend/` 为 Vue 3 + Vite。问答与入库进度走 SSE。接口说明见 `backend/README.md`，前端说明见 `frontend/README.md`。
 
@@ -28,7 +30,11 @@
 
 **界面与设置页**：左侧按日期分组展示历史对话；「设置」中集中管理文献库上传、解析入库、已入库列表与密钥状态（检索参数仍写在 `config_data.py`，设置页仅提示）。
 
-**其它（上一版）**：依赖补了 `rapidfuzz`（文件名模糊匹配）；`requirements.txt` 之前缺它，换机器会 `ImportError`。
+**新增：多路检索与多轮焦点。** `multi_turn_retrieval.py` 提供多路 query、RRF 融合、低分加宽重试，以及 `should_inherit_focus`：问完带参考资料的文献后再问「什么是 RAG」这类泛化问题不会继续锁在上一篇 txt/pdf；短追问如「那浅烘的呢」仍会继承焦点。限定文献内重排全无有效段时，自动放宽到全库再检一次。
+
+**新增：前端体验。** 检索步骤条修复重复编号；`KeepAlive` 保留聊天页，回答过程中可进设置或其它对话，SSE 在后台跑完再写库。
+
+**其它（上一版）**：依赖含 `rapidfuzz`（文件名模糊匹配）。
 
 以下能力自更早版本起沿用，本版未改核心逻辑：
 
@@ -50,7 +56,8 @@
 - **锁定文献后只在该文件内检索**：刚聊完某篇论文，接着问「这篇文献用了哪些数据集」，只在那篇里召回，不会串到别的论文。
 - **带来源的回答**：资料里有答案时按资料回答，并在末尾给出 `参考资料：文件名`。
 - **看图回答**：检索命中图片块，且图片文件还在时，视觉模型同时看到文字片段和原图。
-- **多轮追问**：带「它」「呢」这类省略时，先补全成独立问题再检索。换话题的完整问题保持原句。
+- **多轮追问与换话题**：多路 query 承担指代与省略；泛化概念问法不再继承上一篇文献范围；可说「换个话题」显式清焦点。
+- **回答时可切换页面**：生成过程中可打开设置或切换对话，返回后可见完整结果或进行中的进度条。
 - **本地无片段时由模型决定是否联网**：先走路由判断；只有模型输出「是」才调用千帆。搜索无结果或未配置千帆密钥时，走模型自身知识，并按 `【模型回答】` 约定决定是否附来源。
 - **多段历史对话**：左侧列表可新开、切换对话，记录存在 SQLite 里。
 - **检索过程可见**：等待时有步骤条和日志，能看出这轮走的是结构定位还是向量检索、各自花了多久。
@@ -112,8 +119,9 @@ flowchart TD
 | 图片、表格、公式说明 | `modalities.py` | `describe_blocks`、`nearby_text` |
 | 切块 + 向量化 + 入库 | `knowledge.py` | `upload_by_file`、`upload_blocks`、`sync_index` |
 | 检索 + 重排序 | `vector_stores.py` | `similarity_search`、`rerank` |
-| 锁定文献 + 结构定位 | `rag.py` | `_history_sources`、`_pick_source`、`_figure_ref`、`_find_ref_block`、`_block_to_doc` |
-| 问答编排 | `rag.py` | `ask`、`ask_tracked`、`_need_web`、`_image_paths`、`_ask_with_images` |
+| 锁定文献 + 结构定位 | `rag.py` | `_pick_source`、`_figure_ref`、`_find_ref_block`、`_block_to_doc` |
+| 多路检索 + 焦点 | `multi_turn_retrieval.py` | `build_queries`、`rrf`、`resolve_source_filter`、`should_inherit_focus` |
+| 问答编排 | `rag.py` | `ask_tracked`、`_multi_path_retrieve`、`_need_web`、`_image_paths`、`_ask_with_images` |
 | HTTP API | `backend/` | 对话、文献、SSE 问答、配置只读 |
 | Web 前端 | `frontend/` | 聊天、设置、进度条、错误卡片 |
 
@@ -261,25 +269,25 @@ key 的算法：去扩展名、剥掉末尾 arXiv 号、转小写、去掉空白
 ## 六、目录结构
 
 ```
-RAG案例/
-├── config_data.py          # 本案例的配置中心，密钥、模型、提示词、切块和检索参数都从这里读，其他文件不写死这些值。
-├── parsers.py              # 把一个文件解析成按阅读顺序排列的 content_list，不做切块、不写向量、不调用视觉模型。
-├── mineru_export.py        # MinerU 侧的导出脚本，只负责把 pdf 或 docx 变成 Content List JSON，不切块、不嵌入。
-├── modalities.py           # 给 content_list 里的图片、表格、公式补一段可检索的文字说明，不切块，也不生成向量。
-├── knowledge.py            # 知识库入库，把解析和说明之后的 content_list 切成片段、变成向量，写入 Chroma 和 SQLite。
-├── vector_stores.py        # 向量检索与重排序，只读 Chroma，不解析文件，也不调用视觉模型。
-├── rag.py                  # 问答编排，负责改写问题、锁定文献、按表号图号定位、检索、决定用哪个模型回答，以及在答案末尾附上文件名。
-├── backend/                # FastAPI：对话、文献、SSE 问答。
-├── frontend/               # Vue 3 + Vite 聊天与设置页。
-├── requirements.txt        # Python 依赖（含 FastAPI 与 RAG 栈）。
-├── .env.example            # 密钥模板，复制成 .env 后填写。
-├── data/                   # 样例 txt / pdf（解析产物不入库）。
-├── .gitignore              # 忽略虚拟环境、向量库、密钥、解析图片和 content_list。
-│
-├── ../rag_chroma/          # 向量库。必须是纯英文路径，中文目录下 HNSW 索引会写坏。
-├── .env                    # 硅基流动和千帆密钥，不入库。
-└── knowledge.db            # SQLite：资料登记和对话记录，本地生成，不入库。
+multi-RAG/   （克隆后的仓库根目录）
+├── config_data.py
+├── parsers.py
+├── mineru_export.py
+├── modalities.py
+├── knowledge.py
+├── vector_stores.py
+├── multi_turn_retrieval.py
+├── rag.py
+├── backend/
+├── frontend/
+├── FILES.md                # 各文件一句话说明
+├── requirements.txt
+├── .env.example
+├── data/                   # 样例资料（解析产物与向量库不入库）
+└── .gitignore
 ```
+
+本地运行时还会生成（已 gitignore）：`.env`、`knowledge.db`、`rag_chroma/` 或 `config_data._chroma_dir` 指定路径、`data/assets/`、`*.content_list.json`。
 
 ---
 
@@ -287,7 +295,7 @@ RAG案例/
 
 ### 1. 准备密钥
 
-这个案例不再需要本机 Ollama。在 `RAG案例/.env` 写入：
+在仓库根目录 `.env` 写入（可复制 `.env.example`）：
 
 ```bash
 SILICONFLOW_API_KEY=sk-你的密钥
@@ -382,7 +390,8 @@ python vector_stores.py   # 内部写死了问题：我的体重180斤，尺码�
 - **同名文件撞库**：`source` 用 basename 作主键，不同路径的同名文件会在 documents 表和 Chroma 里互相删除、覆盖。
 - **MinerU 子进程无超时、说明调用无重试**：解析卡死时网页上传永久转圈；一个图片/表格说明失败，整份文件入库失败。
 - **入库先删后写，非事务**：`add` 失败时旧片段已被删除，文件在库里消失但指纹记录还在。改说明相关配置（模型、prompt）也不会让已有的 content_list 失效，旧说明静默沿用。
-- **锁定文献会削弱跨文档对比**：刚聊完 HippoRAG2 再问「它和 GraphRAG 有什么区别」，`_pick_source` 继承 HippoRAG2，向量检索只在它内部召回，GraphRAG 那边的内容一段都拿不到，回答会变成单方面描述。目前没有对「对比」「区别」这类词做豁免。
+- **锁定文献会削弱跨文档对比**：在同一文献内追问「它和 GraphRAG 有什么区别」仍可能只搜当前篇；跨文献对比宜在问题里同时点名两篇，或先换话题再提问。
+- **焦点继承靠规则**：`should_inherit_focus` 用问法启发式区分接续与换话题，边界 case 仍可能误判。
 - **结构定位只认单张表/图**：问「Table 1 和 Table 2 的区别」只取 Table 1。也不支持「第二个表」这种序数说法。
 - **表号匹配依赖 caption**：如果某份 PDF 的表格 caption 里没有编号（或编号写在页脚），结构定位会失败并退回向量检索，不会报错。
 - **`_pick_source` 的模糊匹配有硬门槛**：key 少于 6 个字符的文件（如 `A-RAG` 的 `arag`）不参与模糊匹配，只能靠精确或代词继承。打错字时救不回来。

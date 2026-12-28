@@ -4,9 +4,10 @@
 upload_by_file 的顺序是：parsers.parse_file、modalities.describe_blocks、
 save_content_list、upload_blocks。旁边已有 content_list 时直接复用，不再跑 MinerU。
 upload_by_str 只把一段纯文本包成一个 text 块再入库。
-chunks_from_blocks 用 embed_text 得到待嵌入字符串。type 为 text 的块按 config 的
-300 字、重叠 40 再切；表格、公式、图片整块保留。每段带上 page_idx、block_type 和 img_path。
-没有可嵌入文字的块在这里丢掉。
+chunks_from_blocks 用 embed_text 得到待嵌入字符串；入库前可为每块加「面包屑」前缀
+（文献名 · 页码 · 章节路径，见 B5），便于向量检索命中「某章某节」。type 为 text 的块
+按 config 的 300 字、重叠 40 再切；表格、公式、图片整块保留。每段带上 page_idx、
+block_type 和 img_path。没有可嵌入文字的块在这里丢掉。
 
 upload_blocks 把 content_list 的 JSON 做 MD5，和 documents 表里的 content_md5 比较。
 相同则返回「已存在」。不同则调用 config.embedding_function.embed_documents，
@@ -22,6 +23,7 @@ import json
 import os
 import sqlite3
 from datetime import datetime
+from functools import lru_cache  # get_collection 进程内缓存；删库后须 cache_clear
 
 import chromadb
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -58,12 +60,20 @@ def connect_db():           #连接数据库
     conn.commit()       #提交事务
     return conn
 
-
+@lru_cache(maxsize=1)
 def get_collection():
+    """
+    获取（或创建）持久化向量库 collection。
+
+    检索时 similarity_search 会频繁调用本函数；若每次新建 PersistentClient 开销较大。
+    maxsize=1 表示本应用只有一个 collection 名，缓存一条句柄即可。
+    注意：sync_index 整库 delete_collection 后必须 get_collection.cache_clear()，
+    否则进程内仍持有已删除 collection 的 Python 对象引用。
+    """
     client = chromadb.PersistentClient(path=config.chroma_path)
     return client.get_or_create_collection(
         name=config.chroma_collection,
-        metadata={"hnsw:space": config.chroma_space},
+        metadata={"hnsw:space": config.chroma_space},  # 与建库时距离度量一致（cosine）
     )
 
 
@@ -98,6 +108,8 @@ def sync_index():
 
         if not collection_missing:
             client.delete_collection(config.chroma_collection)
+            # 整库删除后清 LRU 缓存，下次 get_collection() 会连到新 collection
+            get_collection.cache_clear()
         conn.execute("DELETE FROM documents")
         conn.execute("DELETE FROM index_meta")
         conn.executemany(
@@ -146,17 +158,68 @@ class KnowledgeBaseService(object):
         filename = os.path.basename(file_path)
         return self.upload_blocks(blocks, filename)
 
-    def chunks_from_blocks(self, blocks):#blocks是被切开的txt、图片、表格、公式块
-        """正文才按 chunk_size 切开。表格、公式、带图注的图片各自保留一整块。"""
+    @staticmethod
+    def _title_stack_for_block(block, stack):
+        """
+        按解析顺序维护「当前所在章节」的标题栈（B5 面包屑的数据来源）。
+
+        MinerU 等在 text 块上带 text_level（类似 HTML 的 h1/h2/h3 层级）。
+        遇到「较短且带 level 的行」时视为章节标题，而非正文段落：
+          - 弹出栈里同级及更深的标题（读到一个新 h2 时丢掉上一个 h2 及其 h3）
+          - 再把 (level, 标题文字) 压栈
+
+        图/表/公式块不改动栈：它们挂在当前章节下，但不产生新标题。
+        """
+        if block.get("type") != "text":
+            return stack
+        level = block.get("text_level")
+        text = (block.get("text") or "").strip()
+        # 长段落即使有 text_level 也更像正文，避免把摘要句误判成章节名
+        if level and len(text) < 40:
+            lvl = int(level)
+            stack = [s for s in stack if s[0] < lvl] + [(lvl, text)]
+        return stack
+
+    def _with_breadcrumb(self, filename, block, stack, text):
+        """
+        在待嵌入正文前拼接面包屑一行（会进入 Chroma 的 document 字符串与向量）。
+
+        格式：【文献 stem · 第 N 页 · 章 > 节 > 小节】\\n 正文…
+        用户问「方法里数据集怎么划分」时，query 更容易与章节路径在向量空间里对齐。
+        metadata 里仍有 page_idx；面包屑是嵌入侧的额外结构提示，需重新入库后生效。
+        """
+        page_idx = int(block.get("page_idx") or 0)  # 解析侧 0 起算，展示给用户 +1
+        title = os.path.splitext(filename)[0]  # 去掉 .pdf，前缀略短、更易匹配文件名提问
+        trail = " > ".join(t for _, t in stack)  # 例：引言 > 相关工作 > 数据集
+        if trail:
+            prefix = f"【{title} · 第{page_idx + 1}页 · {trail}】\n"
+        else:
+            # PDF 前几页或纯 txt 还没有识别到标题栈时，至少标文献与页码
+            prefix = f"【{title} · 第{page_idx + 1}页】\n"
+        return prefix + text
+
+    def chunks_from_blocks(self, blocks, filename=""):
+        """
+        把 content_list 的 block 序列切成可入库的 piece 列表。
+
+        filename 非空时启用面包屑（步骤 8）：按 block 顺序更新标题栈，embed 前加前缀。
+        text 块：先（可选）加面包屑，再 RecursiveCharacterTextSplitter 细切。
+        非 text：表/图/公式整块一条，避免切碎 caption 或公式。
+        """
         pieces = []
+        stack = []  # 章节标题栈，随 blocks 顺序推进，同一文件内全局有效
         for block in blocks:
-            text = embed_text(block).strip()#text是可被嵌入向量库的字符串。
-            if not text:#如果text为空说明没有可被嵌入向量库的字符串，则跳过
+            stack = self._title_stack_for_block(block, stack)
+            text = embed_text(block).strip()  # 含 modalities 补全后的图注、表注等
+            if not text:
                 continue
-            page_idx = int(block.get("page_idx") or 0)#获取块所在的页码
-            block_type = block.get("type") or "text"#获取块的类型
-            img_path = block.get("img_path") or ""#获取块的图片路径
-            if block_type == "text":#文本块按照config.chunk_size和config.chunk_overlap切开
+            if filename:
+                text = self._with_breadcrumb(filename, block, stack, text)
+            page_idx = int(block.get("page_idx") or 0)
+            block_type = block.get("type") or "text"
+            img_path = block.get("img_path") or ""
+            if block_type == "text":
+                # 超长正文再切；首段通常含完整面包屑行（前缀在 split 前已拼上）
                 for chunk in self.spliter.split_text(text):
                     chunk = chunk.strip()
                     if chunk:
@@ -164,7 +227,7 @@ class KnowledgeBaseService(object):
                             "text": chunk,
                             "type": "text",
                             "page_idx": page_idx,
-                            "img_path": img_path,#图片路径永远为空，为了和表格、公式块统一
+                            "img_path": img_path,
                         })
             else:
                 pieces.append({
@@ -187,7 +250,8 @@ class KnowledgeBaseService(object):
             if row and row["content_md5"] == md5_hex:
                 return "[已存在]"
 
-            pieces = self.chunks_from_blocks(blocks)
+            # 传入 filename，chunks_from_blocks 才会写面包屑；改完后需对该文件重新入库
+            pieces = self.chunks_from_blocks(blocks, filename)
             if not pieces:
                 return "[成功] 0段"
 
