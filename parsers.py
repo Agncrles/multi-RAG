@@ -18,6 +18,7 @@ import subprocess
 import sys
 from html.parser import HTMLParser
 
+
 MINERU_PYTHON = os.environ.get("MINERU_PYTHON", r"G:\MinerU\.venv\Scripts\python.exe")
 MINERU_EXPORT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mineru_export.py")
 MINERU_ENV = {

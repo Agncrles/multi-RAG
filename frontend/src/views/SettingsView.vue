@@ -9,6 +9,7 @@ import {
 } from '@/api/documents'
 import { getSse } from '@/api/sse'
 import type { DocumentItem, IngestStatus, KeyStatus, ParamConfig } from '@/types/api'
+import { chatStreaming } from '@/state/chatSession'
 const router = useRouter()
 const section = ref<'library' | 'params' | 'keys'>('library')
 const docs = ref<DocumentItem[]>([])
@@ -83,6 +84,7 @@ onMounted(() => {
 <template>
   <div class="settings-page">
     <button type="button" class="btn back" @click="router.push('/')">← 返回对话</button>
+    <p v-if="chatStreaming" class="bg-hint">对话正在后台回答，可继续查看设置，完成后返回即可看到结果。</p>
     <div class="settings-grid">
       <nav class="nav glass-panel">
         <h2>设置</h2>
@@ -196,6 +198,12 @@ onMounted(() => {
 
 .back {
   margin-bottom: 0.75rem;
+}
+
+.bg-hint {
+  margin: -0.35rem 0 0.85rem;
+  font-size: 0.82rem;
+  color: var(--hint);
 }
 
 .settings-grid {

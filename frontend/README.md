@@ -5,12 +5,12 @@ Vue 3 + Vite，通过开发代理访问 `http://127.0.0.1:8000` 上的 FastAPI�
 ## 启动
 
 ```bash
-# 终端 1：后端
-cd RAG案例/backend
-uvicorn app.main:app --reload --port 8000
+# 终端 1：后端（在仓库根目录的 backend 下）
+cd backend
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 # 终端 2：前端
-cd RAG案例/frontend
+cd frontend
 npm install
 npm run dev
 ```
@@ -41,6 +41,9 @@ SQLite（`knowledge.db`）是对话的**唯一事实来源**。前端不在 `loc
 2. **乐观 UI**：发送瞬间显示 user 消息；助手侧在 `streaming` 时用 `liveProgress` 画步骤条，结束后以**重拉**的 `messages` 为准（含持久化的 `progress` 折叠数据）。
 3. **`use_rag`**：仅存在前端 ref，随每次 `chat/stream` 请求传入，不入库。
 4. **设置页**与对话状态独立；入库任务用 ingest SSE，不修改对话表。
+5. **后台回答**：`App.vue` 用 `KeepAlive` 保留 `ChatView`；生成过程中可路由到 `/settings` 或其它对话，SSE 继续，结束后 SQLite 仍有完整记录。
+
+各文件一句话说明见仓库根目录 [`FILES.md`](../FILES.md)。
 
 ---
 

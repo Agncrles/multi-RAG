@@ -26,15 +26,14 @@ class VectorStores(object):#定义向量存储服务
         conn.close()
         get_collection()
 
-    def rerank(self, query, docs, k):
-        if not docs:        #召回的文档为空，返回空列表
-            return []       #返回空列表，不进行重排序
-        payload = {       #构造重排序的请求数据
+    def _rerank_request(self, query, docs):
+        """调用硅基流动 /rerank API：把 query 与候选段落列表发给重排模型，返回 JSON。"""
+        payload = {
             "model": config.rerank_model_name,
-            "query": query,
+            "query": query,  # 重排始终以「用户当前问句」为 query（本地检索不用改写句）
             "documents": [doc.page_content for doc in docs],
         }
-        body = json.dumps(payload).encode("utf-8")    #将请求数据转换为JSON格式
+        body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             config.siliconflow_base_url.rstrip("/") + "/rerank",
             data=body,
@@ -46,18 +45,30 @@ class VectorStores(object):#定义向量存储服务
         )
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
-                data = json.load(response)
+                return json.load(response)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"硅基流动重排序失败：HTTP {exc.code} {detail}") from exc
+
+    def rerank_scored(self, query, docs, k, apply_min=True):
+        """
+        重排并返回 (Document, relevance_score) 列表，按分数降序取前 k 条。
+        apply_min=True 时丢弃低于 config.rerank_score_min 的段落（多轮低分重试需要看 max_score 时仍用 True）。
+        """
+        if not docs:
+            return []
+        data = self._rerank_request(query, docs)
         ranked = []
         for item in data.get("results", []):
             score = float(item["relevance_score"])
-            if score < config.rerank_score_min:
-                continue
-            ranked.append((docs[item["index"]], score))
+            if apply_min and score < config.rerank_score_min:
+                continue  # 过滤明显不相关的段，减轻幻觉
+            ranked.append((docs[item["index"]], score))  # index 对应传入 docs 下标
         ranked.sort(key=lambda item: item[1], reverse=True)
-        return [doc for doc, _score in ranked[:k]]  #返回重排序后的文档列表
+        return ranked[:k]  # 只保留 top-k 给下游 LLM
+    def rerank(self, query, docs, k):
+        """兼容旧接口：只返回重排后的 Document 列表，不暴露分数。"""
+        return [doc for doc, _ in self.rerank_scored(query, docs, k, apply_min=True)]
 
     def similarity_search(self, query, k, source=""):
         """按语义召回片段。source 非空时只在该文件内检索，用于锁定当前对话的文献。"""
