@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import HistorySidebar from '@/components/HistorySidebar.vue'
 import MessageList from '@/components/MessageList.vue'
@@ -16,6 +16,9 @@ import type {
   ConversationListResponse,
   ProgressState,
 } from '@/types/api'
+import { chatStreaming } from '@/state/chatSession'
+
+defineOptions({ name: 'ChatView' })
 
 const router = useRouter()
 
@@ -27,9 +30,84 @@ const loadingMessages = ref(false)
 const useRag = ref(true)
 const input = ref('')
 const streaming = ref(false)
+const streamingConvId = ref('')
 const liveProgress = ref<ProgressState | null>(null)
 const abortCtl = ref<AbortController | null>(null)
 const messagesEl = ref<HTMLElement | null>(null)
+const showLiveProgress = computed(
+  () => streaming.value && currentId.value === streamingConvId.value,
+)
+
+const SIDEBAR_WIDTH_KEY = 'rag_chat_sidebar_width_px'
+const SIDEBAR_DEFAULT_PX = 280
+const SIDEBAR_MIN_PX = 200
+const SIDEBAR_MAX_RATIO = 0.5
+
+const sidebarWidthPx = ref(SIDEBAR_DEFAULT_PX)
+const layoutEl = ref<HTMLElement | null>(null)
+const resizing = ref(false)
+
+function sidebarMaxPx() {
+  const w = layoutEl.value?.clientWidth ?? window.innerWidth
+  return Math.max(SIDEBAR_MIN_PX, Math.floor(w * SIDEBAR_MAX_RATIO))
+}
+
+function clampSidebarWidth(px: number) {
+  return Math.min(sidebarMaxPx(), Math.max(SIDEBAR_MIN_PX, Math.round(px)))
+}
+
+function loadSidebarWidth() {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY)
+    if (raw) {
+      const n = Number(raw)
+      if (Number.isFinite(n)) sidebarWidthPx.value = clampSidebarWidth(n)
+    }
+  } catch {
+    /* private mode */
+  }
+}
+
+function saveSidebarWidth() {
+  try {
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidthPx.value))
+  } catch {
+    /* ignore */
+  }
+}
+
+function resetSidebarWidth() {
+  sidebarWidthPx.value = SIDEBAR_DEFAULT_PX
+  saveSidebarWidth()
+}
+
+function onResizeMove(e: MouseEvent) {
+  if (!resizing.value || !layoutEl.value) return
+  const rect = layoutEl.value.getBoundingClientRect()
+  sidebarWidthPx.value = clampSidebarWidth(e.clientX - rect.left)
+}
+
+function stopResize() {
+  if (!resizing.value) return
+  resizing.value = false
+  document.body.classList.remove('is-resizing-sidebar')
+  document.removeEventListener('mousemove', onResizeMove)
+  document.removeEventListener('mouseup', stopResize)
+  saveSidebarWidth()
+}
+
+function startResize(e: MouseEvent) {
+  if (window.matchMedia('(max-width: 520px)').matches) return
+  e.preventDefault()
+  resizing.value = true
+  document.body.classList.add('is-resizing-sidebar')
+  document.addEventListener('mousemove', onResizeMove)
+  document.addEventListener('mouseup', stopResize)
+}
+
+function onWindowResize() {
+  sidebarWidthPx.value = clampSidebarWidth(sidebarWidthPx.value)
+}
 
 async function refreshList(selectId?: string) {
   loadingList.value = true
@@ -40,6 +118,10 @@ async function refreshList(selectId?: string) {
   } finally {
     loadingList.value = false
   }
+}
+
+async function refreshListOnly() {
+  list.value = await fetchConversationList()
 }
 
 async function loadMessages(id: string) {
@@ -55,20 +137,18 @@ async function loadMessages(id: string) {
 }
 
 async function onSelect(id: string) {
-  if (streaming.value) return
   await setCurrentConversation(id)
   currentId.value = id
   await loadMessages(id)
 }
 
 async function onNewChat() {
-  if (streaming.value) return
   const conv = await createConversation()
   await refreshList(conv.id)
 }
 
 async function onDelete(id: string) {
-  if (streaming.value) return
+  if (streaming.value && id === streamingConvId.value) return
   const res = await deleteConversation(id)
   await refreshList(res.current_id)
 }
@@ -85,11 +165,14 @@ function scrollBottom() {
 async function send() {
   const q = input.value.trim()
   if (!q || streaming.value || !currentId.value) return
+  const answeringId = currentId.value
   input.value = ''
   messages.value.push({ role: 'user', content: q })
   scrollBottom()
 
   streaming.value = true
+  streamingConvId.value = answeringId
+  chatStreaming.value = true
   liveProgress.value = {
     macro_step: 1,
     progress_pct: 8,
@@ -112,12 +195,12 @@ async function send() {
       {
         question: q,
         use_rag: useRag.value,
-        conversation_id: currentId.value,
+        conversation_id: answeringId,
       },
       (event, data) => {
         if (event === 'progress') {
           liveProgress.value = data as ProgressState
-          scrollBottom()
+          if (currentId.value === answeringId) scrollBottom()
         } else if (event === 'done') {
           const payload = data as {
             answer: string
@@ -130,14 +213,20 @@ async function send() {
       },
       abortCtl.value.signal,
     )
-    // 服务端已写入 SQLite，重新拉取保证与后端一致
-    await loadMessages(currentId.value)
-    await refreshList(currentId.value)
+    // 服务端已写入 SQLite。若用户已切到别的对话，只刷新侧栏，不覆盖当前页。
+    if (currentId.value === answeringId) {
+      await loadMessages(answeringId)
+    }
+    await refreshListOnly()
   } catch (e) {
     console.error(e)
-    await loadMessages(currentId.value)
+    if (currentId.value === answeringId) {
+      await loadMessages(answeringId)
+    }
   } finally {
     streaming.value = false
+    streamingConvId.value = ''
+    chatStreaming.value = false
     liveProgress.value = null
     abortCtl.value = null
   }
@@ -145,13 +234,27 @@ async function send() {
 
 watch(messages, () => scrollBottom(), { deep: true })
 
-onMounted(() => refreshList())
+onMounted(() => {
+  loadSidebarWidth()
+  window.addEventListener('resize', onWindowResize)
+  refreshList()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', onWindowResize)
+  stopResize()
+})
 </script>
 
 <template>
-  <div class="layout">
+  <div ref="layoutEl" class="layout">
+  <div
+    class="layout-sidebar-col"
+    :style="{ width: `${sidebarWidthPx}px` }"
+  >
     <HistorySidebar
       v-if="list"
+      class="layout-sidebar"
       :conversations="list.conversations"
       :groups="list.groups"
       :current-id="currentId"
@@ -161,23 +264,39 @@ onMounted(() => refreshList())
       @delete="onDelete"
       @settings="router.push('/settings')"
     />
-    <main class="chat glass-panel">
+    <aside v-else class="layout-sidebar sidebar-skel glass-panel">
+      对话列表加载中…
+    </aside>
+  </div>
+    <div
+      class="splitter"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="拖动调节侧栏宽度"
+      title="拖动调节宽度；双击恢复默认"
+      @mousedown="startResize"
+      @dblclick.prevent="resetSidebarWidth"
+    />
+    <main class="chat glass-panel layout-main">
       <header class="chat-head">
         <h1>知识库助手</h1>
+        <p v-if="streaming && currentId !== streamingConvId" class="bg-hint">
+          另一则对话正在后台回答，可继续浏览。
+        </p>
       </header>
       <div ref="messagesEl" class="chat-scroll">
-        <p v-if="!messages.length && !streaming" class="hint">从这里开始提问。</p>
+        <p v-if="!messages.length && !showLiveProgress" class="hint">从这里开始提问。</p>
         <p v-if="loadingMessages" class="hint">加载消息…</p>
         <MessageList
           :messages="messages"
-          :streaming="streaming"
+          :streaming="showLiveProgress"
           :live-progress="liveProgress"
         />
       </div>
       <div class="chat-foot">
         <div class="foot-controls">
           <label class="toggle">
-            <input v-model="useRag" type="checkbox" :disabled="streaming" />
+            <input v-model="useRag" type="checkbox" />
             <span>文献查询</span>
           </label>
           <p class="toggle-hint">
@@ -189,7 +308,6 @@ onMounted(() => refreshList())
             v-model="input"
             type="text"
             placeholder="今天想问点什么 ✨"
-            :disabled="streaming"
             autocomplete="off"
           />
           <button type="submit" class="btn primary send-btn" :disabled="streaming || !input.trim()">
@@ -203,13 +321,78 @@ onMounted(() => refreshList())
 
 <style scoped>
 .layout {
-  display: grid;
-  grid-template-columns: minmax(12rem, 1fr) minmax(0, 2.6fr);
-  gap: 0.85rem;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
   height: 100vh;
   max-height: 100vh;
   padding: 0.85rem;
   box-sizing: border-box;
+  overflow: hidden;
+}
+
+.layout-sidebar-col {
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.layout-sidebar {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  max-height: 100%;
+  width: 100%;
+}
+
+.splitter {
+  flex-shrink: 0;
+  width: 10px;
+  margin: 0 0.15rem;
+  cursor: col-resize;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  position: relative;
+  touch-action: none;
+  transition: background 0.15s ease;
+}
+
+.splitter::after {
+  content: '';
+  position: absolute;
+  top: 12%;
+  bottom: 12%;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--border);
+  transition: background 0.15s ease, width 0.15s ease, margin 0.15s ease;
+}
+
+.splitter:hover::after,
+.splitter:active::after {
+  background: var(--border-hover);
+  width: 3px;
+  margin-left: -1.5px;
+}
+
+.layout-main {
+  flex: 1;
+  min-width: min(16rem, 40vw);
+  min-height: 0;
+}
+
+.sidebar-skel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  font-size: 0.88rem;
+  color: var(--hint);
 }
 
 .chat {
@@ -232,6 +415,12 @@ onMounted(() => refreshList())
   font-size: 1.12rem;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+.bg-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  color: var(--hint);
 }
 
 .chat-scroll {
@@ -335,12 +524,22 @@ onMounted(() => refreshList())
   padding-inline: 1.1rem;
 }
 
-@media (max-width: 768px) {
+/* 默认即左右分栏（侧栏 | 对话）。仅极窄屏（如手机竖屏）才上下堆叠；
+   原先 768px 断点会把 Cursor 内置预览、分屏等偏窄窗口也变成上下布局。 */
+@media (max-width: 520px) {
   .layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
+    flex-direction: column;
     padding: 0.65rem;
     gap: 0.65rem;
+  }
+
+  .layout-sidebar-col {
+    width: 100% !important;
+    max-height: 36vh;
+  }
+
+  .splitter {
+    display: none;
   }
 
   .chat {
@@ -360,5 +559,12 @@ onMounted(() => refreshList())
   .send-btn {
     width: 100%;
   }
+}
+</style>
+
+<style>
+body.is-resizing-sidebar {
+  cursor: col-resize !important;
+  user-select: none;
 }
 </style>
