@@ -76,7 +76,7 @@ onUnmounted(() => {
         <div class="rp-bar"><div class="rp-fill" :style="{ width: pct + '%' }" /></div>
         <div class="rp-steps">
           <div v-for="s in steps" :key="s.num" class="rp-step" :class="s.status">
-            <span class="rp-icon">{{ s.status === 'active' ? '⚙' : s.status === 'done' ? '✓' : s.status === 'failed' ? '!' : s.num }}</span>
+            <span class="rp-icon">{{ s.status === 'active' ? '⚙' : s.status === 'done' ? '✓' : s.status === 'failed' ? '!' : '○' }}</span>
             <span>{{ s.num }} {{ s.title }}</span>
           </div>
         </div>
@@ -100,7 +100,7 @@ onUnmounted(() => {
       <div class="rp-bar"><div class="rp-fill" :style="{ width: pct + '%' }" /></div>
       <div class="rp-steps">
         <div v-for="s in steps" :key="s.num" class="rp-step" :class="s.status">
-          <span class="rp-icon">{{ s.status === 'active' ? '⚙' : s.status === 'done' ? '✓' : s.status === 'failed' ? '!' : s.num }}</span>
+          <span class="rp-icon">{{ s.status === 'active' ? '⚙' : s.status === 'done' ? '✓' : s.status === 'failed' ? '!' : '○' }}</span>
           <span>{{ s.num }} {{ s.title }}</span>
         </div>
       </div>

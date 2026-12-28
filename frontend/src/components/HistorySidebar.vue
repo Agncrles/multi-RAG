@@ -168,7 +168,9 @@ onUnmounted(() => {
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 0.75rem;
   height: 100%;
+  max-height: 100%;
   min-height: 0;
+  overflow: hidden;
   padding: 0.85rem;
 }
 
