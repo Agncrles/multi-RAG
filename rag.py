@@ -1,7 +1,7 @@
 '''
 问答编排。负责改写问题、检索、决定用哪个模型回答，以及在答案末尾附上文件名。
 
-ask 先用 _rewrite 处理追问。当前问题里没有代词或省略时保持原句，避免换话题后仍去检索上一轮。
+本地文献检索用用户原句 + 多路向量召回；仅在需要联网时用 _rewrite 把多轮追问改成独立搜索句。
 use_rag 为假时（界面上关掉了「文献查询」）不查本地文献，仍可联网；联网没有结果再由模型直接回答。
 再用 VectorStores 取出最多 3 段 Document。
 一段都没有时，先用router_chain判断是否需要网络调用，输出是_web_search 调用千帆；输出否则走 direct_prompt。
@@ -29,6 +29,16 @@ from langchain_core.prompts import PromptTemplate
 from langchain_core.documents import Document
 from knowledge import connect_db
 from parsers import content_list_path, embed_text, load_content_list
+
+from multi_turn_retrieval import (
+    build_queries,
+    extract_figure_table_refs,
+    focus_from_history,
+    resolve_source_filter,
+    rrf,
+    update_focus,
+    widen_retry_query,
+)
 
 import config_data as config
 import vector_stores as vs
@@ -68,22 +78,29 @@ def _message_text(message):
 
 
 def _format_docs(docs):
-    parts=[]
-    for doc in docs:        #从文档里提取来源和内容
-        source=doc.metadata.get("source","未知来源")     
-        parts.append(f"来源：{source}\n{doc.page_content}")        # 将文档转换为字符串
-    return "\n\n".join(parts)   #返回的文档字符串，每个文档占一行，每行包含来源和内容
-
-_FOLLOWUP_MARKS = ("它", "他", "她", "这个", "那个", "这些", "那些", "上述", "上面", "刚才", "前面", "该图", "这张", "这篇", "继续", "再讲", "再说", "呢")
-
+    """把检索到的 Document 格式化成参考资料；带上解析时的页码与块类型供模型定位。"""
+    parts = []
+    for doc in docs:
+        meta = doc.metadata or {}
+        source = meta.get("source") or "未知来源"
+        header = f"来源：{source}"
+        page_idx = meta.get("page_idx")
+        if page_idx is not None and page_idx != "":
+            try:
+                header += f"，第 {int(page_idx) + 1} 页"
+            except (TypeError, ValueError):
+                pass
+        block_type = meta.get("block_type") or ""
+        if block_type and block_type != "text":
+            type_label = {"table": "表格", "image": "图片", "figure": "图"}.get(
+                block_type, block_type
+            )
+            header += f"，{type_label}块"
+        parts.append(f"{header}\n{doc.page_content}")
+    return "\n\n".join(parts)
 
 def _compact(text):#通用字符串去空格
     return "".join((text or "").split()) 
-
-
-def _needs_history(question):#如果问题中包含代词则需要上下文语境改写问题
-    """完整的新问题不拿去改写。只有代词、省略或「呢」才需要上文。"""
-    return any(mark in question for mark in _FOLLOWUP_MARKS)
 
 
 def _previous_user_text(history):
@@ -140,55 +157,10 @@ def _norm_text(text):
 
 
 def _pick_source(question, history,pool=None):
-    """从历史引用过的文献里挑一篇锁定，挑不出返回空串。"""
-    recent = _history_sources(history)          # 按轮次倒序，只用于代词继承
-    candidates = recent if pool is None else pool
-    if not candidates:
-        return ""
+    '''为本轮RAG选择文献范围'''
+    candidates=pool if pool is not None else _all_sources()
+    return resolve_source_filter(question,history,candidates)
 
-    q = _norm_text(question)
-
-    # 情况1：问题里直接点出了文献。取最长 key，避免 graphrag 抢走 graphragr1。
-    named = [
-        (len(_source_key(name)), name)
-        for name in candidates
-        if len(_source_key(name)) >= 2 and _source_key(name) in q
-    ]
-    if named:
-        return max(named)[1]
-
-    # 情况2：模糊匹配救漏字和错别字。partial_ratio 找 key 在问题里的最佳子串，
-    # 比整串 ratio 合适，因为问题是长句、key 只是几个字符。
-    # 还要看命中窗口的长度：窗口比 key 短太多，说明只匹配上了开头几个字母，
-    # 比如 "search" 撞上 "searchr1" 只能对上 6/8 个字符，这种不算真命中。
-    scored = []
-    for name in candidates:
-        key = _source_key(name)
-        if len(key) < FUZZY_MIN_KEY:
-            continue
-        align = fuzz.partial_ratio_alignment(key, q)
-        if align is None:
-            continue
-        window = align.dest_end - align.dest_start
-        if window < len(key) - 1:
-            continue
-        scored.append((align.score / 100, name))
-    scored.sort(reverse=True)
-    if scored:
-        top_score, top_name = scored[0]
-        second_score = scored[1][0] if len(scored) > 1 else 0.0
-        # 既要分数够高，也要明显领先第二名。分数接近时宁可放弃，锁错比不锁更糟。
-        if top_score >= FUZZY_CUTOFF and top_score - second_score >= FUZZY_MARGIN:
-            return top_name
-
-    # 情况3：问题用代词或省略，继承候选里最近引用的一篇。
-    # 提到表号图号也算省略：「figure3 说明了什么」没说哪篇，隐含意思就是「当前这篇的 figure3」。
-    # 这一点必须单独算，因为 11 篇论文全都有 Fig 3，光靠图号定位不到任何文献。
-    if _needs_history(question) or _figure_ref(question):
-        return recent[0] if recent else ""
-
-    # 都不满足：不加过滤，让全库参与检索
-    return ""
 
 def _all_sources():#从数据库中获取所有文件名
     """库里已入库的全部文件名，供「问题直接点名文献」时当候选池。"""
@@ -201,29 +173,9 @@ def _all_sources():#从数据库中获取所有文件名
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
-# 问题里提到表号或图号。kind 统一用 image，和 content_list 的 type 字段一致。
-_TABLE_REF = re.compile(r"(?:table|表格|表)\s*([0-9]{1,2})", re.IGNORECASE)
-_FIGURE_REF = re.compile(r"(?:figure|fig\.?|图)\s*\.?\s*([0-9]{1,2})", re.IGNORECASE)
-
-
 def _figure_refs(question):
-    """按出现顺序抽出全部 (kind, number)。「figure1和figure2」得到两张图，相同编号只留一次。"""
-    text = question or ""
-    hits = []
-    for match in _TABLE_REF.finditer(text):
-        hits.append((match.start(), "table", int(match.group(1))))
-    for match in _FIGURE_REF.finditer(text):
-        hits.append((match.start(), "image", int(match.group(1))))
-    hits.sort()
-    refs = []
-    seen = set()
-    for _, kind, number in hits:
-        key = (kind, number)
-        if key in seen:
-            continue
-        seen.add(key)
-        refs.append(key)
-    return refs
+    """按出现顺序抽出全部 (kind, number)；支持阿拉伯数字与中文数字（图二、表五）。"""
+    return extract_figure_table_refs(question)
 
 
 def _figure_ref(question):
@@ -347,8 +299,9 @@ class RagService(object):           # 定义RAG服务
         self.web_chain = self.web_template | self.chat_model | StrOutputParser()
         self.route_chain=self.route_template|self.chat_model|StrOutputParser()  # 判断联不联网，和问答用同一个云端模型
         
-    def _rewrite(self, question, history):#改写问题
-        if not history or not _needs_history(question):#判断是否有历史或者是否需要改写
+    def _rewrite(self, question, history):
+        """联网专用：有对话历史就允许 LLM 改写问句（prompt 约定完整问句可原样返回）。"""
+        if not history:
             return question
         rewritten = self.rewrite_chain.invoke({
             "history": _format_history(history),
@@ -364,6 +317,85 @@ class RagService(object):           # 定义RAG服务
             #为了防止模型直接复述上一个问题，第三个条件是防止误判，如果当前问题不在改写后的问题中，则返回原问题
             return question
         return rewritten
+
+    def _multi_path_retrieve(self, question, history, source_filter):
+        """
+        多轮向量检索主流程：更新焦点 → 多路 similarity_search → RRF → 重排；
+        限定文献无结果时自动放宽到全库；重排最高分过低则用加宽 query 再检索一次。
+        返回：(最终文档列表, RRF 候选数, 最高重排分, 是否做过低分重试, 实际用的 source_filter)
+        """
+        pool = _all_sources()  # 文献名列表，供焦点/点名逻辑使用
+        focus = update_focus(question, focus_from_history(history), pool)
+        queries = build_queries(question, focus, history)  # 通常 2~4 条 query
+        # 每条 query 各召回 retrieve_k 段，再 RRF 融合
+        lists = []
+        for q in queries:
+            lists.append(
+                self.vector_service.similarity_search(
+                    q, config.retrieve_k, source_filter
+                )
+            )
+        candidates = rrf(lists, top=config.rrf_top, k=config.rrf_k)
+        # 限定某篇 PDF 却招不到块时，去掉 source 限制再搜一遍
+        if source_filter and not candidates:
+            lists = []
+            for q in queries:
+                lists.append(
+                    self.vector_service.similarity_search(q, config.retrieve_k, "")
+                )
+            candidates = rrf(lists, top=config.rrf_top, k=config.rrf_k)
+            source_filter = ""
+        # 用「当前原句 question」对融合候选做交叉编码器重排（不用改写句）
+        scored = self.vector_service.rerank_scored(
+            question, candidates, config.rerank_k, apply_min=True
+        )
+        max_score = scored[0][1] if scored else 0.0  # 用于判断是否触发 B4 低分重试
+        retried = False
+        # 限定文献时能召回到块但与本问无关（如换话题后仍锁在咖啡.txt）→ 放宽到全库
+        if source_filter and (
+            not scored or max_score < config.rerank_score_min
+        ):
+            lists = []
+            for q in queries:
+                lists.append(
+                    self.vector_service.similarity_search(
+                        q, config.retrieve_k, ""
+                    )
+                )
+            candidates = rrf(lists, top=config.rrf_top, k=config.rrf_k)
+            scored = self.vector_service.rerank_scored(
+                question, candidates, config.rerank_k, apply_min=True
+            )
+            max_score = scored[0][1] if scored else 0.0
+            source_filter = ""
+            retried = True
+        # B4：置信度低时用更长上下文 query 再召回，仅当新结果最高分更好才替换
+        if max_score < config.retrieve_low_score_retry:
+            wider = widen_retry_query(history, question)
+            if wider.strip():
+                retry_lists = [
+                    self.vector_service.similarity_search(
+                        wider, config.retrieve_k, source_filter
+                    )
+                ]
+                if source_filter and not retry_lists[0]:
+                    retry_lists = [
+                        self.vector_service.similarity_search(
+                            wider, config.retrieve_k, ""
+                        )
+                    ]
+                retry_candidates = rrf(
+                    retry_lists, top=config.rrf_top, k=config.rrf_k
+                )
+                retry_scored = self.vector_service.rerank_scored(
+                    question, retry_candidates, config.rerank_k, apply_min=True
+                )
+                if retry_scored and retry_scored[0][1] > max_score:
+                    scored = retry_scored  # 仅当加宽检索确实更好才替换
+                    max_score = scored[0][1]
+                    retried = True
+        docs = [doc for doc, _ in scored]  # 去掉分数，交给生成链
+        return docs, len(candidates), max_score, retried, source_filter
 
     def _need_web(self,question,history_text):
         """本地没有片段时，问一次模型要不要联网，只认输出开头的「是」。
@@ -520,22 +552,8 @@ class RagService(object):           # 定义RAG服务
         )
         emit(1, 8)
 
-        rewrite_start = time.perf_counter()
-        # 不再用词表判断闲聊。查不查本地文献由界面开关决定。
-        # 改写仍保留：本地检索和联网用的都是这句检索问句。完整的问题 _rewrite 会原样返回。
-        search_question = self._rewrite(question, history)
-        rewrite_sec = time.perf_counter() - rewrite_start
-        if search_question.strip() != question.strip():
-            #如果改写后的问题与原问题不同，则记录日志
-            logs.append(
-                {
-                    "title": "正在理解多轮追问...",
-                    "detail": f"已结合上下文改写检索问句（{rewrite_sec:.2f} 秒）。",
-                    "status": "done",
-                    "elapsed_sec": elapsed(),
-                }
-            )
-            emit(1, 12)
+        # 本地向量检索始终用用户原句；不在检索前调用 _rewrite（多路 query 已承担指代/省略）
+        search_question = question  # 仅在联网分支内按需 _rewrite 后覆盖
 
         history_text = _format_history(history) or "无"
         missing = []
@@ -571,8 +589,8 @@ class RagService(object):           # 定义RAG服务
             source_filter = _pick_source(question, history, pool=_all_sources())
             refs = []
             if source_filter:#锁定不到文献就不抽编号，不知道是哪篇时表号没意义
-                # 先抽原句。改写可能把「table1」抹掉或换说法，原句更可靠；抽不到再用改写句兜底。
-                refs = _figure_refs(question) or _figure_refs(search_question)
+                # 表/图定位只解析用户本轮原句，不依赖检索前改写
+                refs = _figure_refs(question)
             # 问题里点了多张图或表时，能定位到的都留下，不再只取第一张。
             found = []
             missing = []
@@ -606,38 +624,24 @@ class RagService(object):           # 定义RAG服务
                     f"{f'，关联图片 {image_count} 张' if image_count else ''}，跳过向量检索。"
                     f"{missing_label}"
                 )
-            else:#没定位到，走原来的向量检索加重排
+            else:
+                # 非联网、非表图专支：走多路检索 + RRF + 重排（取代单次 similarity_search + rerank）
                 retrieve_start = time.perf_counter()
-                # 带上 source_filter：这轮锁定了文献就在它内部检索，避免跨文档串台。
-                # 走到这里有两种可能：没提表号图号（ref 为空），或提了但 JSON 里没有这个编号。
-                # 两种情况下「是哪篇文献」都还是有效信息，所以照样过滤。
-                candidates = self.vector_service.similarity_search(
-                    search_question, config.retrieve_k, source_filter
-                )#调用向量检索，返回最多config.retrieve_k个候选片段
-                if source_filter and not candidates:
-                    # 锁定的文档里一条都没召回，说明锁错了或那份文档没入库，退回全库再查一次。
-                    # 阈值用「完全没有」而不是「少于一半」：你的文档都有几百个片段，
-                    # 正常查询不可能 0 条，0 条就是明确的异常信号。
-                    candidates = self.vector_service.similarity_search(
-                        search_question, config.retrieve_k
-                    )
-                    source_filter = ""#清掉，让下面的日志如实反映这轮没有限定范围
+                docs, candidate_count, max_score, retried, source_filter = (
+                    self._multi_path_retrieve(question, history, source_filter)
+                )
                 retrieve_sec = time.perf_counter() - retrieve_start
-
-                rerank_start = time.perf_counter()
-                #调用rerank重排，返回最多config.rerank_k个候选片段
-                docs = self.vector_service.rerank(search_question, candidates, config.rerank_k)
-                rerank_sec = time.perf_counter() - rerank_start
+                rerank_sec = 0.0  # 重排耗时已合在 _multi_path_retrieve 内，此处不再单独计时
 
                 image_count = len(_image_paths(docs))
-                rerank_badge = "重排已执行" if candidates else ""
-                scope = f"（限定 {source_filter}）" if source_filter else ""#让界面能看出过滤是否生效
+                rerank_badge = "多路RRF+重排" if candidate_count else ""
+                scope = f"（限定 {source_filter}）" if source_filter else ""
+                retry_note = "，低分已加宽重试" if retried else ""
                 retrieve_detail = (
-                    f"召回 {len(candidates)} 段{scope}，保留 {len(docs)} 段"
+                    f"多路融合候选 {candidate_count} 段{scope}，保留 {len(docs)} 段"
+                    f"（重排最高 {max_score:.2f}{retry_note}）"
                     f"{f'，关联图片 {image_count} 张' if image_count else ''}"
-                    f"；召回 {retrieve_sec:.2f} 秒"
-                    + (f"，重排 {rerank_sec:.2f} 秒" if candidates else "")
-                    + "。"
+                    f"；检索 {retrieve_sec:.2f} 秒。"
                 )
             logs[-1].update(
                 {
@@ -698,10 +702,22 @@ class RagService(object):           # 定义RAG服务
             )
 
             if need_web:
-                # 模型说要查，才真的去查千帆。
-                # 搜索词用前面改写好的 search_question，不用模型在判断时另写的句子。
+                # 联网检索无法做多路向量 query，仍用 LLM 把多轮省略/指代改写成独立搜索句
+                rewrite_start = time.perf_counter()
+                search_question = self._rewrite(question, history)
+                rewrite_sec = time.perf_counter() - rewrite_start
+                if search_question.strip() != question.strip():
+                    logs.insert(
+                        -1,
+                        {
+                            "title": "正在理解多轮追问（联网）...",
+                            "detail": f"已改写联网检索问句（{rewrite_sec:.2f} 秒）。",
+                            "status": "done",
+                            "elapsed_sec": elapsed(),
+                        },
+                    )
                 web_start = time.perf_counter()
-                web = _web_search(search_question)      # 调用千帆搜索，返回网页摘要
+                web = _web_search(search_question)
                 web_sec = time.perf_counter() - web_start
                 if web:
                     logs.insert(
