@@ -1,7 +1,9 @@
 import asyncio
+import os
 from typing import AsyncIterator
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
 
 from app.schemas.documents import (
     DocumentListResponse,
@@ -26,6 +28,43 @@ def delete_document(source: str):
     if not document_ops.delete_document(source):
         raise HTTPException(status_code=404, detail="document_not_found")
     return {"ok": True, "source": source}
+
+
+@router.get("/{source}/content")
+def document_text_content(source: str):
+    """TXT 全文 JSON，供前端弹窗阅读（不新开标签）。"""
+    path = document_ops.resolve_data_file(source)
+    if not path or not path.lower().endswith(".txt"):
+        raise HTTPException(status_code=404, detail="text_not_found")
+    name = os.path.basename(path)
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=415, detail="txt_not_utf8") from exc
+    return {"source": name, "content": text}
+
+
+@router.get("/{source}/file")
+def open_document_file(source: str):
+    """返回 data/ 下原始文献，供聊天页「参考资料」在新标签页打开。"""
+    path = document_ops.resolve_data_file(source)
+    if not path:
+        raise HTTPException(status_code=404, detail="file_not_found")
+    name = os.path.basename(path)
+    if name.lower().endswith(".txt"):
+        try:
+            page = document_ops.txt_preview_html(name, path)
+        except UnicodeDecodeError as exc:
+            raise HTTPException(status_code=415, detail="txt_not_utf8") from exc
+        return HTMLResponse(content=page, media_type="text/html; charset=utf-8")
+
+    return FileResponse(
+        path,
+        media_type=document_ops.media_type_for_path(path),
+        filename=name,
+        content_disposition_type="inline",
+    )
 
 
 @router.post("/ingest", response_model=IngestStartResponse)

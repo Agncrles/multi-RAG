@@ -1,0 +1,7 @@
+HTTP 缓存与 CDN
+
+强缓存：Expires 与 Cache-Control（max-age、s-maxage、public/private、immutable）。命中强缓存时直接读本地副本，不请求服务器。
+
+协商缓存：Last-Modified/If-Modified-Since 与 ETag/If-None-Match。304 表示内容未变，节省带宽。Vary 头影响缓存键（如按 Accept-Encoding 区分）。
+
+CDN 将静态与可缓存内容放到边缘节点，DNS 或 Anycast 就近接入；回源时遵循缓存规则。注意敏感接口禁用缓存，接口需正确的 Cache-Control 与鉴权。

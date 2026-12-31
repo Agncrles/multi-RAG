@@ -43,8 +43,6 @@ SQLite（`knowledge.db`）是对话的**唯一事实来源**。前端不在 `loc
 4. **设置页**与对话状态独立；入库任务用 ingest SSE，不修改对话表。
 5. **后台回答**：`App.vue` 用 `KeepAlive` 保留 `ChatView`；生成过程中可路由到 `/settings` 或其它对话，SSE 继续，结束后 SQLite 仍有完整记录。
 
-各文件一句话说明见仓库根目录 [`FILES.md`](../FILES.md)。
-
 ---
 
 ## 目录

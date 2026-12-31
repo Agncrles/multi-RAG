@@ -1,0 +1,7 @@
+分布式共识：Raft 概要
+
+角色：Leader、Follower、Candidate。任期 term 单调递增，用于识别过期消息。Leader 负责日志复制，客户端只与 Leader 交互（或经转发）。
+
+选举：Follower 超时未收到心跳则自增 term 成为 Candidate，拉票过半则成 Leader。日志条目包含 term 与索引，复制需多数派确认后提交。
+
+安全性：已提交条目不会丢失；Leader Completeness 保证新 Leader 含所有已提交日志。实践用于 etcd、Consul 等元数据存储。

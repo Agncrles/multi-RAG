@@ -1,0 +1,7 @@
+关系数据库与 SQL
+
+关系模型用表（关系）表示实体，行是元组，列是属性。主键唯一标识行，外键引用其他表主键以表达联系。范式（1NF/2NF/3NF/BCNF）减少冗余与更新异常，工程上常在范式与查询性能之间折中。
+
+SQL 分 DDL（CREATE/ALTER/DROP）、DML（SELECT/INSERT/UPDATE/DELETE）与 DCL。SELECT 执行逻辑顺序：FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT。连接包括内连接、左/右/全外连接。索引（B+ 树、哈希）加速查找但增加写入成本；事务 ACID 由 WAL、锁与 MVCC 等机制保障。
+
+查询优化器基于统计信息与代价模型选择访问路径；慢查询分析要关注索引命中、回表与临时排序。

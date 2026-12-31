@@ -1,0 +1,7 @@
+Kubernetes 核心对象
+
+Pod 是最小调度单元，可含多容器共享网络与存储卷。Deployment 声明期望副本数与 Pod 模板，滚动更新与回滚。ReplicaSet 维持副本（通常由 Deployment 管理）。
+
+Service 提供稳定虚拟 IP/DNS，类型 ClusterIP/NodePort/LoadBalancer；通过 label selector 关联 Pod。Ingress 七层路由与 TLS。
+
+ConfigMap/Secret 注入配置；PersistentVolumeClaim 申请存储。探针 liveness/readiness/startup 控制健康与流量。

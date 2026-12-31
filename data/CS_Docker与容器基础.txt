@@ -1,0 +1,7 @@
+Docker 与容器基础
+
+容器共享宿主机内核，通过命名空间（pid、net、mnt、user 等）与 cgroup 实现隔离与资源限额。镜像由只读层叠加 union filesystem 构成，容器在顶层加入可写层。Dockerfile 描述构建步骤：FROM、RUN、COPY、CMD/ENTRYPOINT；多阶段构建可缩小最终镜像。
+
+网络模式：bridge、host、none；compose 可编排多服务。数据持久化用 volume 或 bind mount。Kubernetes 进一步提供 Pod、Deployment、Service、Ingress 等编排原语，声明期望状态由控制器收敛。
+
+安全注意：最小权限镜像、非 root 用户、扫描漏洞、限制 capabilities，secrets 勿写入镜像层。

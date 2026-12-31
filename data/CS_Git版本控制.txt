@@ -1,0 +1,7 @@
+Git 版本控制常用概念
+
+仓库历史是有向无环图：提交（commit）指向父提交，分支是指向提交的移动指针。HEAD 通常指向当前分支 tip。工作区、暂存区（index）与本地库三态：修改 → git add → git commit。
+
+远程协作：git fetch 拉取远程引用，git pull = fetch + merge/rebase。冲突在合并或 rebase 时于同一 hunk 标记 <<<<<<<，需人工解决后 add 并继续。rebase 重写历史使提交线线性，公共分支上慎用 force push。
+
+实用命令：git status、diff、log --oneline --graph、stash、cherry-pick、bisect 定位回归。标签（tag）标记发布点，可为 annotated 带签名。

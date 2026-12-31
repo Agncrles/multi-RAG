@@ -172,6 +172,21 @@ onUnmounted(() => {
   min-height: 0;
   overflow: hidden;
   padding: 0.85rem;
+  isolation: isolate;
+}
+
+.sidebar :deep(.btn) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(255, 255, 255, 0.52);
+}
+
+.sidebar :deep(.btn.primary) {
+  background: rgba(75, 75, 79, 0.1);
+}
+
+.sidebar :deep(.btn::after) {
+  display: none;
 }
 
 .history {
@@ -215,9 +230,10 @@ onUnmounted(() => {
   margin: 0;
   border-radius: var(--radius-item);
   border: 0;
-  background: var(--glass-sheen), var(--glass-surface-chip);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  /* 父级 glass-panel 已模糊；子项再 backdrop-filter 会在主区重绘时分层 */
+  background: rgba(255, 255, 255, 0.52);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   cursor: pointer;
   font-size: 0.86rem;
   font-weight: 500;
@@ -230,7 +246,7 @@ onUnmounted(() => {
 }
 
 .conv-btn:hover:not(.active) {
-  background: var(--glass-sheen), var(--glass-hover-tint);
+  background: rgba(255, 255, 255, 0.68);
   transform: translateY(-2px);
   box-shadow: var(--glass-shadow-flat-hover);
   border: 0;
@@ -238,7 +254,7 @@ onUnmounted(() => {
 
 .conv-btn.active,
 .conv-btn.active:hover {
-  background: var(--glass-sheen), var(--select-bg);
+  background: rgba(75, 75, 79, 0.12);
   color: var(--primary-text);
   border: 0;
   box-shadow: var(--glass-shadow-flat);

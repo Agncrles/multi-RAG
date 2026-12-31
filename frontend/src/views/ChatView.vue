@@ -338,6 +338,8 @@ onUnmounted(() => {
   max-height: 100%;
   display: flex;
   flex-direction: column;
+  isolation: isolate;
+  contain: layout paint;
 }
 
 .layout-sidebar {

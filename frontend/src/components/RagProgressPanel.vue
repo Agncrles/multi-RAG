@@ -69,11 +69,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="state" class="rp glass-interactive" :class="{ 'rp-failed': state.failed }">
+  <div
+    v-if="state"
+    class="rp"
+    :class="{ 'rp-failed': state.failed, 'glass-interactive': !live }"
+  >
     <details v-if="collapsedDefault && !live" :open="open" class="rp-details" @toggle="open = ($event.target as HTMLDetailsElement).open">
       <summary>检索过程 · {{ elapsed.toFixed(1) }}s</summary>
       <div class="rp-body">
-        <div class="rp-bar"><div class="rp-fill" :style="{ width: pct + '%' }" /></div>
+        <div class="rp-bar"><div class="rp-fill" :style="{ transform: `scaleX(${pct / 100})` }" /></div>
         <div class="rp-steps">
           <div v-for="s in steps" :key="s.num" class="rp-step" :class="s.status">
             <span class="rp-icon">{{ s.status === 'active' ? '⚙' : s.status === 'done' ? '✓' : s.status === 'failed' ? '!' : '○' }}</span>
@@ -97,7 +101,7 @@ onUnmounted(() => {
         <span>{{ live ? '正在处理…' : '检索过程' }}</span>
         <span class="rp-time">{{ elapsed.toFixed(1) }}s</span>
       </div>
-      <div class="rp-bar"><div class="rp-fill" :style="{ width: pct + '%' }" /></div>
+      <div class="rp-bar"><div class="rp-fill" :style="{ transform: `scaleX(${pct / 100})` }" /></div>
       <div class="rp-steps">
         <div v-for="s in steps" :key="s.num" class="rp-step" :class="s.status">
           <span class="rp-icon">{{ s.status === 'active' ? '⚙' : s.status === 'done' ? '✓' : s.status === 'failed' ? '!' : '○' }}</span>
@@ -159,8 +163,11 @@ onUnmounted(() => {
 
 .rp-fill {
   height: 100%;
+  width: 100%;
   background: var(--progress-fill);
-  transition: width var(--duration) var(--ease-spring);
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform 280ms var(--ease-spring);
   border-radius: var(--radius-pill);
 }
 
